@@ -76,15 +76,15 @@ export default function TemplatesPanel({ userRole }) {
           <div style={{ flex: 1, overflowY: 'auto', padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             <div>
               <div style={s.editLabel}>Name</div>
-              <input value={form.name} maxLength={100} onChange={e => setForm({ ...form, name: e.target.value })} style={input} />
+              <input aria-label="Name" value={form.name} maxLength={100} onChange={e => setForm({ ...form, name: e.target.value })} style={input} />
             </div>
             <div>
               <div style={s.editLabel}>Description (optional)</div>
-              <input value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} style={input} />
+              <input aria-label="Description (optional)" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} style={input} />
             </div>
             <div>
               <div style={s.editLabel}>Instructions for the chat</div>
-              <textarea value={form.content} onChange={e => setForm({ ...form, content: e.target.value })} rows={8} style={{ ...s.editArea, minHeight: '140px' }} />
+              <textarea aria-label="Instructions for the chat" value={form.content} onChange={e => setForm({ ...form, content: e.target.value })} rows={8} style={{ ...s.editArea, minHeight: '140px' }} />
             </div>
             {userRole !== 'demo' && <label style={{ ...s.usageKey, display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
               <input type="checkbox" checked={form.is_shared} onChange={e => setForm({ ...form, is_shared: e.target.checked })} />

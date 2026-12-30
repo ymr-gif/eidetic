@@ -21,14 +21,17 @@ export default function useMemory(token) {
 
   const authHeaders = { 'Authorization': `Bearer ${token}` }
   const prevMemSig = useRef('')
+  const writes = useRef(0)
   const { busy: memBusy, note: memNote, setNote: setMemNote, run: runMem } = useAction()
 
   const pollMemory = useCallback(async (showSpinner = false) => {
     if (showSpinner) setMemLoading(true)
+    const seen = writes.current
     try {
       const r = await fetch('/api/memory', { headers: authHeaders })
       if (!r.ok) return
       const data = await r.json()
+      if (seen !== writes.current) return
       const sig  = (data.content || '') + '|' + (data.project_summary || '')
       if (sig !== prevMemSig.current) {
         prevMemSig.current = sig; setMemData(data); setMemFlashed(true)
@@ -65,6 +68,7 @@ export default function useMemory(token) {
   function cancelEdit() { setMemTab('view') }
 
   function showSheet(data) {
+    writes.current += 1
     setMemData(data); prevMemSig.current = (data.content||'')+'|'+(data.project_summary||'')
     setMemFlashed(true); setTimeout(() => setMemFlashed(false), 1800)
   }

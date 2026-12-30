@@ -1,10 +1,11 @@
 import s, { RED, GRN, CYN, FG3, FG4, FG5, LINE, INSET, DISP, TERM } from '../../../lib/chatStyles.js'
 import { fmtDate } from '../../../lib/chatUtils.js'
 import { usePanelProps } from '../PanelPropsContext.js'
+import ActionNote from '../ActionNote'
 
 export default function InvitePanel() {
   const p = usePanelProps()
-  const { inviteOpen, setInviteOpen, inviteList, inviteLoading, newToken, tokenGenerating, loadInvites, generateInvite, reEmbedding, reEmbedMsg, triggerReEmbed } = p.admin
+  const { inviteOpen, setInviteOpen, inviteList, inviteLoading, newToken, tokenGenerating, loadInvites, generateInvite, reEmbedding, reEmbedMsg, reEmbedOk, triggerReEmbed, inviteEmail, setInviteEmail, inviteNote } = p.admin
   return (
     <div style={s.invitePanel}>
       <div style={s.inviteHdr}>
@@ -14,10 +15,13 @@ export default function InvitePanel() {
         </div>
       </div>
       <div style={s.inviteBody}>
+        <input value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} type="email" placeholder="Email (optional)"
+          style={{ ...s.sideSearchInput, width:'100%', padding:'0.4rem 0.6rem', fontSize:'0.82rem', boxSizing:'border-box', marginBottom:'0.5rem' }} />
         <button onClick={generateInvite} disabled={tokenGenerating}
           style={{ ...s.saveBtn, width:'100%', marginBottom:'1rem' }}>
           {tokenGenerating ? 'Generating…' : '+ Generate Invite Token'}
         </button>
+        <ActionNote note={inviteNote} />
         {newToken && (
           <div style={s.tokenBox}>
             <div style={{ fontSize:'14px', color:FG4, marginBottom:'0.4rem' }}>New token (click to copy):</div>
@@ -49,7 +53,7 @@ export default function InvitePanel() {
             style={{ ...s.actionBtn, width:'100%', background: reEmbedding ? `rgba(79,156,240,0.08)` : undefined }}>
             {reEmbedding ? 'Queuing…' : '↺ Re-embed All'}
           </button>
-          {reEmbedMsg && <div style={{ fontSize:'14px', color: reEmbedMsg.startsWith('Error') ? RED : GRN, marginTop:'0.4rem' }}>{reEmbedMsg}</div>}
+          {reEmbedMsg && <div style={{ fontSize:'14px', color: reEmbedOk ? GRN : RED, marginTop:'0.4rem' }}>{reEmbedMsg}</div>}
           <div style={{ fontSize:'13px', color:FG5, marginTop:'0.3rem' }}>Re-embeds all file chunks and messages. Use after changing MODEL_EMBEDDING.</div>
         </div>
       </div>

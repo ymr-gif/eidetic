@@ -3,6 +3,7 @@ import s, { RED, GRN, AMB, CYN, FG1, FG2, FG3, FG4, FG5, LINE, LINE2, INSET, DIS
 import { SECTION_COLORS } from '../../../lib/chatConstants.js'
 import { fmtDate, parseMemory, computeDiff } from '../../../lib/chatUtils.js'
 import { usePanelProps } from '../PanelPropsContext.js'
+import ActionNote from '../ActionNote'
 
 function timeAgo(iso) {
   const diff = (Date.now() - new Date(iso)) / 1000
@@ -15,7 +16,7 @@ function timeAgo(iso) {
 export default function MemoryPanel() {
   const p = usePanelProps()
   const { memOpen, setMemOpen, memData, memTab, setMemTab, memLoading, memFlashed, memPending, memHistory, histLoading, diffIdx, setDiffIdx, editContent, setEditContent, editProj, setEditProj, memSaving, pollMemory, openEdit, cancelEdit, saveEdit, exportMemory, handleImport, conflicts, conflictsLoading, loadConflicts, resolveConflict } = p.mem
-  const { activeConvId } = p.conv
+  const { memBusy, memNote, scanConflicts, compactMemory, decayMemory, deleteEntity, pruneGraph } = p.mem
   const { loadGraphStats, graphLoading, graphStats, graphSample, graphSampleLoading, loadGraphSample } = p.insights
   const { hasMemory, sections, projectSections, wordCount, panelSlide, diffTarget, diffLines, importRef } = p
   const CONFLICT_BADGE = { contradiction: RED, duplicate: AMB, ambiguous: FG4 }
@@ -264,6 +265,10 @@ export default function MemoryPanel() {
                                 </div>
                               ))
                           }
+                          <button disabled={!!memBusy} style={{ ...s.delBtn, marginTop:'0.5rem' }}
+                            onClick={async () => { if (await deleteEntity(selectedNode)) { setSelectedNode(null); loadGraphStats(); loadGraphSample(graphLimit, graphEntityType) } }}>
+                            {memBusy === 'entity' ? 'Deleting…' : 'Delete entity'}
+                          </button>
                         </div>
                       ) : (
                         <p style={{ fontSize:'13px', color:FG5, textAlign:'center' }}>Click a node to explore its relations.</p>
@@ -277,6 +282,12 @@ export default function MemoryPanel() {
                 style={{ ...s.actionBtn, marginTop:'0.5rem' }} disabled={graphLoading || graphSampleLoading}>
                 ↻ Refresh
               </button>
+              <button disabled={!!memBusy} title="Remove old, untyped and badly named entities"
+                onClick={async () => { if (await pruneGraph()) { setSelectedNode(null); loadGraphStats(); loadGraphSample(graphLimit, graphEntityType) } }}
+                style={{ ...s.actionBtn, marginTop:'0.5rem', marginLeft:'0.4rem' }}>
+                {memBusy === 'prune' ? 'Pruning…' : 'Prune graph'}
+              </button>
+              <ActionNote note={p.insights.graphNote} />
             </div>
           )
         })()}
@@ -300,7 +311,7 @@ export default function MemoryPanel() {
                     </div>
                   </div>
                   <div style={{ display:'flex', gap:'0.4rem', flexWrap:'wrap' }}>
-                    {[['Keep A','keep_a',CYN],['Keep B','keep_b',GRN],['Merge','merge',AMB],['Discard Both','discard_both',RED]].map(([label, strategy, color]) => (
+                    {[['Keep A','keep_a',CYN],['Keep B','keep_b',GRN],['Merge','merge',AMB],['Keep Both','keep_both',FG3],['Discard Both','discard_both',RED]].map(([label, strategy, color]) => (
                       <button key={strategy} onClick={() => resolveConflict(c.id, strategy)}
                         style={{ padding:'0.2rem 0.6rem', border:`1px solid ${color}40`, background:`${color}12`, color, cursor:'pointer', fontSize:'14px', fontWeight:700 }}>
                         {label}
@@ -311,16 +322,27 @@ export default function MemoryPanel() {
               )
             })}
             <button onClick={loadConflicts} style={{ ...s.actionBtn, marginTop:'0.5rem' }} disabled={conflictsLoading}>↻ Refresh</button>
+            <button onClick={scanConflicts} disabled={!!memBusy} title="Ask the model to look for facts that disagree"
+              style={{ ...s.actionBtn, marginTop:'0.5rem', marginLeft:'0.4rem' }}>
+              {memBusy === 'scan' ? 'Scanning…' : 'Scan for conflicts'}
+            </button>
           </div>
         )}
       </div>
 
       <div style={s.memFooter}>
+        <ActionNote note={memNote} style={{ marginTop: 0 }} />
         <div style={s.footerRow}>
-          <div style={s.footerActions}>
+          <div style={{ ...s.footerActions, flexWrap:'wrap' }}>
             <button onClick={exportMemory} style={s.actionBtn}>⬇ Export</button>
             <button onClick={() => importRef.current?.click()} style={s.actionBtn}>⬆ Import</button>
             <input ref={importRef} type="file" accept=".json" style={{ display:'none' }} onChange={handleImport} />
+            <button onClick={compactMemory} disabled={!!memBusy} style={s.actionBtn} title="Shorten the memory sheet in the background">
+              {memBusy === 'compact' ? '…' : 'Compact'}
+            </button>
+            <button onClick={decayMemory} disabled={!!memBusy} style={s.actionBtn} title="Lower how strongly old memory is used">
+              {memBusy === 'decay' ? '…' : 'Decay'}
+            </button>
           </div>
           <span style={s.footerStats}>{hasMemory ? `${sections.length+projectSections.length} sec · ${wordCount}w` : 'Empty'}</span>
         </div>

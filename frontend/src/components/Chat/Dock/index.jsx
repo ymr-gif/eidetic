@@ -12,6 +12,12 @@ import AutomationsPanel from '../AutomationsPanel'
 import IntegrationsPanel from '../IntegrationsPanel'
 import InvitePanel from '../InvitePanel'
 import ModelCatalogPanel from '../ModelCatalogPanel'
+import AccountPanel from '../AccountPanel'
+import TemplatesPanel from '../TemplatesPanel'
+import UsersPanel from '../UsersPanel'
+import AuditPanel from '../AuditPanel'
+import EnvPanel from '../EnvPanel'
+import SystemPanel from '../SystemPanel'
 
 // Persistent right inspector. One group tab active; one sub-pane visible.
 // Panels keep their per-hook open flags (data-load-on-open effects depend on
@@ -19,8 +25,8 @@ import ModelCatalogPanel from '../ModelCatalogPanel'
 export const DOCK_GROUPS = {
   mind:  [['memory', 'Memory'], ['goals', 'Goals'], ['insights', 'Insights']],
   files: [['files', 'Library']],
-  ops:   [['usage', 'Usage'], ['toolLog', 'Tool log'], ['auto', 'Automations'], ['integ', 'Integrations']],
-  admin: [['invites', 'Invites'], ['models', 'Models']],
+  ops:   [['usage', 'Usage'], ['toolLog', 'Tool log'], ['auto', 'Automations'], ['integ', 'Integrations'], ['templates', 'Templates'], ['account', 'Account']],
+  admin: [['invites', 'Invites'], ['models', 'Models'], ['users', 'Users'], ['audit', 'Audit'], ['env', 'Settings'], ['system', 'System']],
 }
 
 const PANES = {
@@ -28,6 +34,9 @@ const PANES = {
   files: FilesPanel, usage: UsagePanel, toolLog: ToolLogPanel,
   auto: AutomationsPanel, integ: IntegrationsPanel, invites: InvitePanel,
   models: ModelCatalogPanel,
+  // these six load when they mount, so they have no open flag below
+  account: AccountPanel, templates: TemplatesPanel, users: UsersPanel,
+  audit: AuditPanel, env: EnvPanel, system: SystemPanel,
 }
 
 export default function Dock({ tab, sub, setTab, setSub, userRole }) {
@@ -71,7 +80,7 @@ export default function Dock({ tab, sub, setTab, setSub, userRole }) {
           ))}
         </div>
       )}
-      {Pane ? <Pane /> : null}
+      {Pane ? <Pane userRole={userRole} /> : null}
     </div>
   )
 }

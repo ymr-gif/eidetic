@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
+import { apiCall } from '../lib/api.js'
 
 export default function useAdmin(token) {
   const [inviteOpen, setInviteOpen] = useState(false)
@@ -9,14 +10,16 @@ export default function useAdmin(token) {
   const [reEmbedding, setReEmbedding] = useState(false)
   const [reEmbedMsg, setReEmbedMsg] = useState('')
 
-  const authHeaders = { 'Authorization': `Bearer ${token}` }
+  const [reEmbedOk, setReEmbedOk] = useState(true)
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteNote, setInviteNote] = useState(null)
 
   const loadInvites = useCallback(async () => {
     setInviteLoading(true)
-    try {
-      const r = await fetch('/api/auth/invites', { headers: authHeaders })
-      if (r.ok) setInviteList(await r.json())
-    } catch { /* ignore */ } finally { setInviteLoading(false) }
+    const res = await apiCall(token, 'GET', '/api/auth/invites')
+    if (res.ok) setInviteList(res.data || [])
+    setInviteNote(res.ok ? null : { ok: false, text: res.error })
+    setInviteLoading(false)
   }, [token])
 
   useEffect(() => {
@@ -26,20 +29,22 @@ export default function useAdmin(token) {
 
   async function generateInvite() {
     setTokenGenerating(true)
-    try {
-      const r = await fetch('/api/auth/invite', { method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: '{}' })
-      if (r.ok) { const d = await r.json(); setNewToken(d.token); await loadInvites() }
-    } catch { /* ignore */ } finally { setTokenGenerating(false) }
+    setNewToken('')
+    const email = inviteEmail.trim()
+    const res = await apiCall(token, 'POST', `/api/auth/invite${email ? `?email=${encodeURIComponent(email)}` : ''}`)
+    if (res.ok) { setNewToken(res.data.token); setInviteEmail(''); await loadInvites() }
+    else setInviteNote({ ok: false, text: res.error })
+    setTokenGenerating(false)
   }
 
   async function triggerReEmbed() {
+    if (!window.confirm('Re-embed every file chunk and message for all users?')) return
     setReEmbedding(true)
     setReEmbedMsg('')
-    try {
-      const r = await fetch('/api/admin/re-embed', { method: 'POST', headers: authHeaders })
-      if (r.ok) { const d = await r.json(); setReEmbedMsg(`Queued ${d.queued} chunks`) }
-      else setReEmbedMsg('Error: ' + r.status)
-    } catch { setReEmbedMsg('Request failed') } finally { setReEmbedding(false) }
+    const res = await apiCall(token, 'POST', '/api/admin/re-embed')
+    setReEmbedOk(res.ok)
+    setReEmbedMsg(res.ok ? `Queued ${res.data?.queued} chunks` : res.error)
+    setReEmbedding(false)
   }
 
   return {
@@ -49,7 +54,8 @@ export default function useAdmin(token) {
     newToken,
     tokenGenerating,
     reEmbedding,
-    reEmbedMsg,
+    reEmbedMsg, reEmbedOk,
+    inviteEmail, setInviteEmail, inviteNote,
     loadInvites,
     generateInvite,
     triggerReEmbed,

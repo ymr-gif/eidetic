@@ -2,6 +2,8 @@ import { useState } from 'react'
 
 export default function useModelParams() {
   const [selectedModel, setSelectedModel] = useState('auto')
+  // The model for a chat that has no first message yet. An open chat keeps its own (locked_model).
+  const [nextChatModel, setNextChatModel] = useState('')
   const [compareMode, setCompareMode] = useState(false)
   // null = default (the 3 role models); otherwise an admin/user-picked list of up to 4 model ids.
   const [compareModels, setCompareModels] = useState(null)
@@ -15,6 +17,7 @@ export default function useModelParams() {
 
   return {
     selectedModel, setSelectedModel,
+    nextChatModel, setNextChatModel,
     compareMode, setCompareMode,
     compareModels, setCompareModels,
     paramsOpen, setParamsOpen,

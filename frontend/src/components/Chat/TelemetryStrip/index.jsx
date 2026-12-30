@@ -5,7 +5,7 @@ import { usePanelProps } from '../PanelPropsContext.js'
 export default function TelemetryStrip({ lastTtft, linkFault, dockTab, setDockTab, onOpenPalette, onLogout, userRole, narrow, onToggleRail }) {
   const p = usePanelProps()
   const { usageData, loadUsage } = p.usage
-  const { settings, conv, modelParams, catalog } = p
+  const { settings, conv, catalog, chosenModelId } = p
   const [breakers, setBreakers] = useState(null)
 
   // refresh session spend when a reply finishes
@@ -27,13 +27,9 @@ export default function TelemetryStrip({ lastTtft, linkFault, dockTab, setDockTa
 
   const openModels = breakers ? Object.entries(breakers.models || {}).filter(([, o]) => o).map(([m]) => m) : []
 
-  const lockedModel = conv.convLockModel
-  const roleId = catalog.roleModels?.[modelParams.selectedModel]?.id
-  const busModel = lockedModel
-    ? catalog.labelFor(lockedModel)
-    : modelParams.selectedModel === 'auto'
-      ? 'AUTO'
-      : catalog.labelFor(roleId || modelParams.selectedModel)
+  const lockedId = catalog.roleModels?.[conv.convLockModel]?.id || conv.convLockModel
+  const lockedModel = lockedId && lockedId === chosenModelId
+  const busModel = chosenModelId === 'auto' ? 'AUTO' : catalog.labelFor(chosenModelId)
 
   return (
     <div style={s.teleStrip}>

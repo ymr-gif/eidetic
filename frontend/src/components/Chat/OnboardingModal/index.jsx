@@ -85,6 +85,11 @@ export default function OnboardingModal() {
                   )
                 })}
               </div>
+              {(integ.errorMsg || integ.popupBlocked) && (
+                <div style={{ fontFamily:TERM, fontSize:'15px', color:RED, marginBottom:'0.8rem' }}>
+                  {integ.errorMsg || 'Popup blocked. Allow popups for this site and try again.'}
+                </div>
+              )}
               <div style={{ fontFamily:TERM, fontSize:'15px', color:FG4 }}>
                 Free account doesn't require integrations. You can connect later.
               </div>

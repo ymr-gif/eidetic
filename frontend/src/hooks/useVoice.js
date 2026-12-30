@@ -1,6 +1,10 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
+import { errorText } from '../lib/api.js'
 
-export default function useVoice(token, onTranscription) {
+// Two /api on purpose: the backend mounts this router under /api and the proxy strips one.
+const URL_TRANSCRIBE = '/api/api/transcribe'
+
+export default function useVoice(token, onTranscription, onError) {
   const [recording, setRecording] = useState(false)
   const [transcribing, setTranscribing] = useState(false)
   const [voiceAvailable, setVoiceAvailable] = useState(null)
@@ -12,8 +16,11 @@ export default function useVoice(token, onTranscription) {
   const authHeaders = { 'Authorization': `Bearer ${token}` }
 
   useEffect(() => {
-    fetch('/api/transcribe', { method: 'POST', headers: authHeaders })
-      .then(r => setVoiceAvailable(r.status !== 503))
+    // an empty recording is refused with 503 when voice is off and 400 when it is on
+    const probe = new FormData()
+    probe.append('file', new Blob([], { type: 'audio/webm' }), 'probe.webm')
+    fetch(URL_TRANSCRIBE, { method: 'POST', headers: authHeaders, body: probe })
+      .then(r => setVoiceAvailable(r.ok || r.status === 400))
       .catch(() => setVoiceAvailable(false))
   }, [])
 
@@ -39,23 +46,24 @@ export default function useVoice(token, onTranscription) {
         fd.append('file', blob, 'recording.webm')
 
         try {
-          const r = await fetch('/api/transcribe', {
+          const r = await fetch(URL_TRANSCRIBE, {
             method: 'POST', headers: authHeaders, body: fd,
           })
           if (r.ok) {
             const data = await r.json()
             if (data.text) onTranscription(data.text)
-          } else if (r.status === 503) {
-            setVoiceAvailable(false)
+          } else {
+            if (r.status === 503) setVoiceAvailable(false)
+            onError?.(errorText(r.status, await r.json().catch(() => null)))
           }
-        } catch { /* ignore */ } finally {
+        } catch { onError?.('Could not reach the server') } finally {
           setTranscribing(false)
         }
       }
 
       rec.start()
       setRecording(true)
-    } catch { setVoiceAvailable(false) }
+    } catch { onError?.('The microphone is not available') }
   }, [token])
 
   const stopRecording = useCallback(() => {

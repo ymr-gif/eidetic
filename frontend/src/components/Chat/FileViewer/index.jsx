@@ -1,22 +1,26 @@
 import { useEffect } from 'react'
 import s from '../../../lib/chatStyles.js'
 import { usePanelProps } from '../PanelPropsContext.js'
+import ActionNote from '../ActionNote'
+import AuthImage from '../AuthImage'
 
 const isImageMime = (m) => m && m.startsWith('image/')
 
 export default function FileViewer() {
   const p = usePanelProps()
   const { fileViewer, setFileViewer, viewerTab, setViewerTab, viewerEdit, setViewerEdit, viewerSaving, viewerVersions, viewerVerLoading, downloadFile, saveFileEdit, loadFileVersions, restoreFileVersion } = p.files
+  const { versionView, viewFileVersion, fileNote } = p.files
   const { fmtDate } = p
-  if (!fileViewer) return null
-  const isImage = isImageMime(fileViewer.mime_type)
-  const tabs = isImage ? ['preview','view','edit','versions'] : ['view','edit','versions']
-
   useEffect(() => {
     if (fileViewer && isImageMime(fileViewer.mime_type) && viewerTab === 'view') {
       setViewerTab('preview')
     }
   }, [fileViewer?.id])
+
+  if (!fileViewer) return null
+  const isImage = isImageMime(fileViewer.mime_type)
+  const tabs = (isImage ? ['preview','view','edit','versions'] : ['view','edit','versions'])
+    .filter(t => t !== 'edit' || fileViewer.editable !== false)   // Word, Excel, PDF and pictures cannot be edited as text
   return (
     <div style={s.viewerOverlay} onClick={() => setFileViewer(null)}>
       <div style={s.viewerModal} onClick={e => e.stopPropagation()}>
@@ -40,9 +44,10 @@ export default function FileViewer() {
           ))}
         </div>
         <div style={s.viewerBody}>
+          <ActionNote note={fileNote} />
           {viewerTab === 'preview' && (
             <div style={{ padding:8, textAlign:'center' }}>
-              <img src={`/api/files/${fileViewer.id}/download`} alt="" style={{ maxWidth:'100%', maxHeight:'65vh', objectFit:'contain' }} />
+              <AuthImage token={p.token} src={`/api/files/${fileViewer.id}/download`} alt="" style={{ maxWidth:'100%', maxHeight:'65vh', objectFit:'contain' }} />
             </div>
           )}
           {viewerTab === 'view' && <pre style={s.viewerPre}>{fileViewer.content}</pre>}
@@ -62,12 +67,16 @@ export default function FileViewer() {
               {viewerVerLoading && <p style={s.emptyMem}>Loading…</p>}
               {!viewerVerLoading && viewerVersions.length === 0 && <p style={s.emptyMem}>No saved versions yet.</p>}
               {!viewerVerLoading && viewerVersions.map(v => (
-                <div key={v.id} style={s.versionItem}>
+                <div key={v.id}>
+                <div style={s.versionItem}>
                   <div style={s.versionMeta}>
                     <div style={s.versionNum}>v{v.version}</div>
                     <div style={s.versionDate}>{fmtDate(v.created_at)} · {v.size_chars.toLocaleString()} chars</div>
                   </div>
+                  <button onClick={() => viewFileVersion(fileViewer.id, v.id)} style={{ ...s.restoreBtn, marginRight:'0.4rem' }}>{versionView?.id === v.id ? 'Hide' : 'View'}</button>
                   <button onClick={() => restoreFileVersion(fileViewer.id, v.id)} style={s.restoreBtn}>Restore</button>
+                </div>
+                {versionView?.id === v.id && <pre style={s.viewerPre}>{versionView.content}</pre>}
                 </div>
               ))}
             </div>

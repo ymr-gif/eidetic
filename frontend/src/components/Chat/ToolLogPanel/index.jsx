@@ -1,32 +1,35 @@
 import s, { LINE } from '../../../lib/chatStyles.js'
 import { fmtDate } from '../../../lib/chatUtils.js'
 import { usePanelProps } from '../PanelPropsContext.js'
+import ActionNote from '../ActionNote'
 
 export default function ToolLogPanel() {
   const p = usePanelProps()
-  const { toolLogOpen, setToolLogOpen, toolLogs, toolLogsLoading, loadToolLogs } = p.toolLog
+  const { toolLogOpen, setToolLogOpen, toolLogs, toolLogsLoading, loadToolLogs, toolLogAll, setToolLogAll, toolLogNote } = p.toolLog
   const { activeConvId } = p.conv
+  const showAll = toolLogAll || !activeConvId
   return (
     <div style={s.toolLogPanel}>
       <div style={s.toolLogHdr}>
         <span style={s.toolLogTitle}>🔧 AI Tool Call History</span>
         <div style={{ display:'flex', gap:'0.4rem', alignItems:'center' }}>
-          <button onClick={() => loadToolLogs(activeConvId)} style={s.refreshBtn} disabled={toolLogsLoading}>
+          <button onClick={() => loadToolLogs(showAll ? null : activeConvId)} style={s.refreshBtn} disabled={toolLogsLoading}>
             {toolLogsLoading ? '…' : '↻'}
           </button>
         </div>
       </div>
       <div style={{ padding:'0.5rem 1.25rem', borderBottom:`1px solid ${LINE}`, flexShrink:0, display:'flex', gap:'0.4rem' }}>
-        <button onClick={() => loadToolLogs(activeConvId)}
-          style={{ ...s.wsPill, ...(activeConvId ? s.wsPillActive : {}) }}>
+        <button onClick={() => setToolLogAll(false)} disabled={!activeConvId}
+          style={{ ...s.wsPill, ...(!showAll ? s.wsPillActive : {}) }}>
           This conversation
         </button>
-        <button onClick={() => loadToolLogs(null)}
-          style={{ ...s.wsPill, ...(!activeConvId ? s.wsPillActive : {}) }}>
+        <button onClick={() => setToolLogAll(true)}
+          style={{ ...s.wsPill, ...(showAll ? s.wsPillActive : {}) }}>
           All
         </button>
       </div>
       <div style={s.toolLogBody}>
+        <ActionNote note={toolLogNote} />
         {toolLogsLoading && <p style={s.emptyMem}>Loading…</p>}
         {!toolLogsLoading && toolLogs.length === 0 && (
           <p style={s.emptyMem}>No tool calls yet.<br /><span style={{ fontSize:'0.75rem' }}>Attach files and ask the AI to read or edit them.</span></p>

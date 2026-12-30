@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
+import { apiCall } from '../lib/api.js'
 
 export default function useSearch(token) {
   const [searchOpen, setSearchOpen]     = useState(false)
@@ -7,16 +8,16 @@ export default function useSearch(token) {
   const [searchResults, setSearchResults] = useState(null)
   const [searchLoading, setSearchLoading] = useState(false)
 
-  const authHeaders = { 'Authorization': `Bearer ${token}` }
+  const [searchError, setSearchError] = useState('')
 
   const runSearch = useCallback(async (q, scope) => {
     if (!q.trim()) { setSearchResults(null); return }
     setSearchLoading(true)
-    try {
-      const qs = new URLSearchParams({ q: q.trim(), scope })
-      const r = await fetch(`/api/search?${qs}`, { headers: authHeaders })
-      if (r.ok) setSearchResults(await r.json())
-    } catch { /* ignore */ } finally { setSearchLoading(false) }
+    const qs = new URLSearchParams({ q: q.trim(), scope })
+    const res = await apiCall(token, 'GET', `/api/search?${qs}`)
+    setSearchResults(res.ok ? res.data : null)
+    setSearchError(res.ok ? '' : res.error)
+    setSearchLoading(false)
   }, [token])
 
   useEffect(() => {
@@ -25,7 +26,7 @@ export default function useSearch(token) {
     return () => clearTimeout(tid)
   }, [searchQuery, searchScope])
 
-  function clearSearch() { setSearchQuery(''); setSearchResults(null) }
+  function clearSearch() { setSearchError(''); setSearchQuery(''); setSearchResults(null) }
 
   return {
     searchOpen, setSearchOpen,
@@ -33,6 +34,7 @@ export default function useSearch(token) {
     searchScope, setSearchScope,
     searchResults,
     searchLoading,
+    searchError,
     clearSearch,
   }
 }

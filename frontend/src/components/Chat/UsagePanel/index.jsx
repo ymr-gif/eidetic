@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import s, { LINE, FG5, FG3 } from '../../../lib/chatStyles.js'
 import { usePanelProps } from '../PanelPropsContext.js'
+import ActionNote from '../ActionNote'
 
 export default function UsagePanel() {
   const p = usePanelProps()
-  const { usageOpen, setUsageOpen, usageData, usageLoading, loadUsage } = p.usage
+  const { usageOpen, setUsageOpen, usageData, usageLoading, loadUsage, usageNote, setUsageNote, usageByChat, setUsageByChat, loadUsageByChat } = p.usage
   const { token } = p
   const [exporting, setExporting] = useState(false)
 
@@ -12,13 +13,14 @@ export default function UsagePanel() {
     setExporting(true)
     try {
       const r = await fetch('/api/export/full', { headers: { Authorization: `Bearer ${token}` } })
-      if (!r.ok) return
+      if (!r.ok) { setUsageNote({ ok: false, text: `Export failed (${r.status})` }); return }
       const blob = await r.blob()
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url; a.download = 'export.zip'; a.click()
       URL.revokeObjectURL(url)
-    } catch { /* ignore */ } finally { setExporting(false) }
+      setUsageNote({ ok: true, text: 'Export downloaded' })
+    } catch { setUsageNote({ ok: false, text: 'Export failed' }) } finally { setExporting(false) }
   }
 
   return (
@@ -26,10 +28,11 @@ export default function UsagePanel() {
       <div style={s.usageHdr}>
         <span style={s.usageTitle}>$ Token Usage</span>
         <div style={{ display:'flex', gap:'0.4rem', alignItems:'center' }}>
-          <button onClick={loadUsage} style={s.refreshBtn} disabled={usageLoading}>{usageLoading ? '…' : '↻'}</button>
+          <button onClick={() => { loadUsage(); if (usageByChat) loadUsageByChat() }} style={s.refreshBtn} disabled={usageLoading}>{usageLoading ? '…' : '↻'}</button>
         </div>
       </div>
       <div style={s.usageBody}>
+        <ActionNote note={usageNote} />
         {!usageData && !usageLoading && <div style={s.emptyMem}>No data</div>}
         {usageData && (
           <>
@@ -47,6 +50,16 @@ export default function UsagePanel() {
             ))}
           </>
         )}
+        <button onClick={() => usageByChat ? setUsageByChat(null) : loadUsageByChat()} disabled={usageLoading} style={{ ...s.actionBtn, marginTop:'0.75rem' }}>
+          {usageByChat ? 'Hide usage by chat' : 'Show usage by chat'}
+        </button>
+        {usageByChat && usageByChat.length === 0 && <div style={s.emptyMem}>No chats yet</div>}
+        {usageByChat && usageByChat.map(c => (
+          <div key={c.conversation_id} style={s.usageStat}>
+            <span style={{ ...s.usageKey, flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', marginRight:'0.5rem' }} title={c.title}>{c.title || 'Untitled'}</span>
+            <span style={s.usageVal}>{c.total_tokens.toLocaleString()} tok · ${c.cost_usd.toFixed(4)}</span>
+          </div>
+        ))}
         <div style={{ marginTop:'1.25rem', borderTop:`1px solid ${LINE}`, paddingTop:'1rem' }}>
           <button onClick={exportAll} disabled={exporting} style={{ ...s.actionBtn, width:'100%', justifyContent:'center', padding:'0.45rem' }}>
             {exporting ? 'Exporting…' : '⬇ Export All Data'}

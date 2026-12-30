@@ -1,6 +1,6 @@
 export function fmtDate(iso) {
   if (!iso) return ''
-  const d = new Date(iso), now = new Date(), diffH = (now - d) / 3600000
+  const d = new Date(iso), now = new Date(), diffH = Math.abs(now - d) / 3600000   // also right for times still to come
   if (diffH < 24)  return d.toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' })
   if (diffH < 168) return d.toLocaleDateString([], { weekday:'short', hour:'2-digit', minute:'2-digit' })
   return d.toLocaleDateString([], { month:'short', day:'numeric' })

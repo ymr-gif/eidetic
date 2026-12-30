@@ -39,7 +39,7 @@ const s = {
   shellBody:   { flex:1, display:'flex', minHeight:0 },
 
   // ---- telemetry strip (replaces the old header) ----
-  teleStrip:   { display:'flex', alignItems:'center', gap:'1.1rem', padding:'0.45rem 1rem', background:INSET, borderBottom:`1px solid ${LINE}`, flexShrink:0, overflow:'hidden' },
+  teleStrip:   { display:'flex', alignItems:'center', gap:'1.1rem', padding:'0.45rem 1rem', background:INSET, borderBottom:`1px solid ${LINE}`, flexShrink:0, overflowX:'auto', overflowY:'hidden' },
   teleBrand:   { ...lbl, fontSize:'11px', color:FG1, fontWeight:600, letterSpacing:'0.16em', whiteSpace:'nowrap' },
   teleItem:    { ...lbl, ...nums, fontSize:'10px', color:FG3, whiteSpace:'nowrap', display:'flex', alignItems:'center', gap:'0.35rem' },
   teleVal:     { color:AMBER, fontWeight:600 },
@@ -117,7 +117,7 @@ const s = {
 
   // input bar
   bar:         { display:'flex', gap:'0.5rem', padding:'0.7rem 1.1rem 0.9rem', background:INSET },
-  input:       { flex:1, padding:'0.55rem 0.8rem', borderRadius:'3px', border:`1px solid ${LINE2}`, background:VOID, color:FG1, fontFamily:SANS, fontSize:'14px', outline:'none' },
+  input:       { flex:1, minWidth:0, padding:'0.55rem 0.8rem', borderRadius:'3px', border:`1px solid ${LINE2}`, background:VOID, color:FG1, fontFamily:SANS, fontSize:'14px', outline:'none' },
   send:        { ...lbl, padding:'0.55rem 1rem', borderRadius:'3px', background:'rgba(242,163,60,0.12)', color:AMBER, border:`1px solid ${AMBER}`, cursor:'pointer', fontWeight:600, fontSize:'10px' },
   micBtn:      { ...lbl, padding:'0.45rem 0.65rem', borderRadius:'3px', border:`1px solid ${LINE2}`, background:'none', cursor:'pointer', fontSize:'9px', color:FG3, lineHeight:1, flexShrink:0 },
   micRec:      { color:ALERT, borderColor:ALERT },
@@ -219,7 +219,7 @@ const s = {
   fileTitle:     { ...lbl, fontSize:'10px', color:FG1 },
   fileUploadRow: { display:'flex', gap:'0.4rem', padding:'0.6rem 0.9rem', borderBottom:`1px solid ${LINE}`, flexShrink:0, flexWrap:'wrap' },
   urlRow:        { display:'flex', gap:'0.4rem', padding:'0 0.9rem 0.6rem', borderBottom:`1px solid ${LINE}`, flexShrink:0 },
-  urlInput:      { flex:1, padding:'0.3rem 0.55rem', borderRadius:'3px', border:`1px solid ${LINE2}`, background:VOID, color:FG1, fontFamily:MONO, fontSize:'11px', outline:'none' },
+  urlInput:      { flex:1, minWidth:0, padding:'0.3rem 0.55rem', borderRadius:'3px', border:`1px solid ${LINE2}`, background:VOID, color:FG1, fontFamily:MONO, fontSize:'11px', outline:'none' },
   ingestBtn:     { ...lbl, padding:'0.25rem 0.6rem', borderRadius:'3px', background:'rgba(85,214,124,0.08)', color:NOMINAL, border:`1px solid rgba(85,214,124,0.5)`, cursor:'pointer', fontSize:'8.5px', whiteSpace:'nowrap' },
   wsPill:        { ...lbl, padding:'0.2rem 0.5rem', borderRadius:'3px', border:`1px solid ${LINE2}`, background:'none', color:FG3, cursor:'pointer', fontSize:'8.5px' },
   wsPillActive:  { background:'rgba(242,163,60,0.10)', borderColor:'rgba(242,163,60,0.5)', color:AMBER },

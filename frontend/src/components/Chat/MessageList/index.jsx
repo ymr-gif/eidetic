@@ -18,7 +18,7 @@ const cardLabel = (color) => ({
 })
 
 export default function MessageList({
-  messages, activeConvId, bottomRef,
+  messages, activeConvId, emptyNote, bottomRef,
   proactive, setProactive,
   setMessages,
   pendingWriteFact, onAcceptWrite, onDismissWrite,
@@ -37,7 +37,7 @@ export default function MessageList({
   const firstAiIdx = messages.findIndex(m => m.role === 'ai')
   return (
     <div style={s.feed}>
-      {messages.length === 0 && <p style={s.hint}>{activeConvId ? 'Loading…' : 'Send a message to start.'}</p>}
+      {messages.length === 0 && <p style={s.hint}>{activeConvId ? emptyNote : 'Send a message to start.'}</p>}
       {messages.map((m, idx) => {
         const isFirstAi = lastSession && m.role === 'ai' && idx === firstAiIdx
         if (m.role === 'compare') {
@@ -51,9 +51,10 @@ export default function MessageList({
                     <div key={model} style={s.compareCard}>
                       <div style={s.cardHeader}>{m.compareLabels?.[model] || modelLabel(model)}</div>
                       {(resp.streaming || !resp.text)
-                        ? <p style={s.text}>{resp.text || <span style={{ color:FG5 }}>…</span>}{resp.streaming && <span style={s.cursor} />}</p>
+                        ? (resp.error && !resp.text) ? null : <p style={s.text}>{resp.text || <span style={{ color:FG5 }}>…</span>}{resp.streaming && <span style={s.cursor} />}</p>
                         : <div className="md-body"><ReactMarkdown remarkPlugins={[remarkGfm]}>{resp.text}</ReactMarkdown></div>
                       }
+                      {resp.error && <p role="alert" style={{ ...s.text, color:ALERT }}>{resp.error}</p>}
                       <span style={s.cardModel}>{subLabel(model)}</span>
                     </div>
                   )
@@ -89,7 +90,8 @@ export default function MessageList({
                 </div>
               </div>
             )}
-            {m.model && !m.streaming && <span style={s.tag}>{modelLabel(m.model)} · {subLabel(m.model)}</span>}
+            {m.note && <div role="status" style={{ fontSize:'12.5px', color:AMBER, marginTop:'0.35rem' }}>{m.note}</div>}
+            {m.model && !m.streaming && <span style={s.tag}>{[modelLabel(m.model), subLabel(m.model)].filter(Boolean).join(' · ')}</span>}
             {m.totalTokens && !m.streaming && <span style={s.tokMeta}>{m.totalTokens.toLocaleString()} tok · ${(m.costUsd || 0).toFixed(5)}
               {m.queryType && m.role === 'ai' ? ` · ${m.queryType}` : ''}
               {m.role === 'ai' && m.srcCount > 0 ? <span style={{ color: m.srcCount >= 3 ? NOMINAL : AMBER }}> · {m.srcCount} src</span> : null}

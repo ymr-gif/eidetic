@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 
 // 422 model_unavailable's detail shape from the backend (resolve_model_strict) — a short code,
 // not prose — so it gets a friendlier inline message here instead of being shown raw.
@@ -9,17 +9,24 @@ function friendlyLockError(status, detail) {
   return (typeof detail === 'string' && detail) || `Failed to save (${status})`
 }
 
-export default function useSettings(token, activeConvId, setConversations) {
+export default function useSettings(token, activeConvId, conversations, setConversations) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [editSysPrompt, setEditSysPrompt] = useState('')
   const [editLockModel, setEditLockModel] = useState('')
-  const [convSysPrompt, setConvSysPrompt] = useState('')
-  const [convLockModel, setConvLockModel] = useState('')
   const [convLockModelAvailable, setConvLockModelAvailable] = useState(true)
   const [settingsSaving, setSettingsSaving] = useState(false)
   const [settingsError, setSettingsError] = useState('')
 
   const authHeaders = { 'Authorization': `Bearer ${token}` }
+
+  // Fill the form from the open conversation, also after a reload, a new chat or a reopen.
+  const row = conversations.find(c => c.id === activeConvId)
+  useEffect(() => {
+    setEditSysPrompt(row?.system_prompt || '')
+    setEditLockModel(row?.locked_model || '')
+    setConvLockModelAvailable(row?.locked_model_available ?? true)
+    setSettingsError('')
+  }, [activeConvId, !!row, settingsOpen])
 
   async function saveSettings() {
     if (!activeConvId) return
@@ -35,7 +42,6 @@ export default function useSettings(token, activeConvId, setConversations) {
         return
       }
       const data = await r.json()
-      setConvSysPrompt(data.system_prompt); setConvLockModel(data.locked_model)
       setConvLockModelAvailable(data.locked_model_available ?? true)
       setConversations(prev => prev.map(c => c.id === activeConvId ? { ...c, system_prompt: data.system_prompt, locked_model: data.locked_model, locked_model_available: data.locked_model_available } : c))
       setSettingsOpen(false)
@@ -59,7 +65,7 @@ export default function useSettings(token, activeConvId, setConversations) {
         return { ok: false, error: friendlyLockError(r.status, data.detail) }
       }
       const data = await r.json()
-      setConvLockModel(data.locked_model); setConvLockModelAvailable(data.locked_model_available ?? true)
+      setConvLockModelAvailable(data.locked_model_available ?? true)
       setEditLockModel(data.locked_model || '')
       setConversations(prev => prev.map(c => c.id === activeConvId ? { ...c, locked_model: data.locked_model, locked_model_available: data.locked_model_available } : c))
       return { ok: true }
@@ -72,8 +78,6 @@ export default function useSettings(token, activeConvId, setConversations) {
     settingsOpen, setSettingsOpen,
     editSysPrompt, setEditSysPrompt,
     editLockModel, setEditLockModel,
-    convSysPrompt,
-    convLockModel,
     convLockModelAvailable, setConvLockModelAvailable,
     settingsSaving,
     settingsError,

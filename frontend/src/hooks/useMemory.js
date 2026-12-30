@@ -1,4 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
+import { apiCall } from '../lib/api.js'
+import useAction from './useAction.js'
 
 export default function useMemory(token) {
   const [memOpen, setMemOpen] = useState(false)
@@ -19,6 +21,7 @@ export default function useMemory(token) {
 
   const authHeaders = { 'Authorization': `Bearer ${token}` }
   const prevMemSig = useRef('')
+  const { busy: memBusy, note: memNote, setNote: setMemNote, run: runMem } = useAction()
 
   const pollMemory = useCallback(async (showSpinner = false) => {
     if (showSpinner) setMemLoading(true)
@@ -61,41 +64,76 @@ export default function useMemory(token) {
   function openEdit() { setEditContent(memData?.content || ''); setEditProj(memData?.project_summary || ''); setMemTab('edit') }
   function cancelEdit() { setMemTab('view') }
 
+  function showSheet(data) {
+    setMemData(data); prevMemSig.current = (data.content||'')+'|'+(data.project_summary||'')
+    setMemFlashed(true); setTimeout(() => setMemFlashed(false), 1800)
+  }
+
   async function saveEdit() {
     setMemSaving(true)
-    try {
-      const r = await fetch('/api/memory', { method:'PUT', headers:{...authHeaders,'Content-Type':'application/json'}, body: JSON.stringify({ content: editContent, project_summary: editProj }) })
-      if (!r.ok) return
-      const data = await r.json(); setMemData(data); prevMemSig.current = (data.content||'')+'|'+(data.project_summary||''); setMemFlashed(true); setTimeout(()=>setMemFlashed(false),1800); setMemTab('view')
-    } catch { /* ignore */ } finally { setMemSaving(false) }
+    const res = await runMem('save', () => apiCall(token, 'PUT', '/api/memory', { content: editContent, project_summary: editProj }), 'Memory saved')
+    if (res.ok) { showSheet(res.data); setMemTab('view') }
+    setMemSaving(false)
   }
 
   const loadConflicts = useCallback(async () => {
     setConflictsLoading(true)
-    try {
-      const r = await fetch('/api/memory/conflicts', { headers: authHeaders })
-      if (r.ok) setConflicts(await r.json())
-    } catch { /* ignore */ } finally { setConflictsLoading(false) }
+    const res = await apiCall(token, 'GET', '/api/memory/conflicts')
+    if (res.ok) setConflicts(res.data || [])
+    else setMemNote({ ok: false, text: res.error })
+    setConflictsLoading(false)
   }, [token])
 
   async function resolveConflict(id, strategy) {
-    try {
-      const r = await fetch(`/api/memory/conflicts/${id}/resolve`, {
-        method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ strategy }),
-      })
-      if (r.ok) setConflicts(prev => prev.filter(c => c.id !== id))
-    } catch { /* ignore */ }
+    if (strategy === 'discard_both' && !window.confirm('Remove both facts from memory?')) return
+    const res = await runMem(`resolve-${id}`, () => apiCall(token, 'POST', `/api/memory/conflicts/${id}/resolve`, { strategy }), 'Conflict resolved')
+    if (res.ok) { setConflicts(prev => prev.filter(c => c.id !== id)); pollMemory() }
+  }
+
+  async function scanConflicts() {
+    const res = await runMem('scan', () => apiCall(token, 'POST', '/api/memory/conflicts/scan'),
+      r => `Scan done: ${r.data?.detected ?? 0} found`)
+    if (res.ok) loadConflicts()
+  }
+
+  async function compactMemory() {
+    await runMem('compact', async () => {
+      const res = await apiCall(token, 'POST', '/api/memory/compact')
+      if (res.ok && res.data?.status === 'skipped') return { ok: false, error: `Not started: ${res.data.reason}` }
+      return res
+    }, 'Compact queued. The sheet updates when it is done.')
+  }
+
+  async function decayMemory() {
+    const num = v => (typeof v === 'number' ? v.toFixed(3) : 'none')
+    await runMem('decay', () => apiCall(token, 'POST', '/api/memory/decay'),
+      r => r.data?.salience_after == null ? 'No memory to decay yet' : `Salience ${num(r.data.salience_before)} to ${num(r.data.salience_after)}`)
+  }
+
+  async function deleteEntity(name) {
+    if (!window.confirm(`Delete "${name}" and its relations from the graph?`)) return false
+    const res = await runMem('entity', () => apiCall(token, 'DELETE', `/api/graph/entities/${encodeURIComponent(name)}`), `Deleted "${name}"`)
+    return res.ok
+  }
+
+  async function pruneGraph() {
+    if (!window.confirm('Delete old, untyped and badly named entities from the graph?')) return false
+    const res = await runMem('prune', () => apiCall(token, 'POST', '/api/graph/prune'), r => `Pruned ${r.data?.pruned ?? 0} entities`)
+    return res.ok
   }
 
   async function exportMemory() {
-    try { const r = await fetch('/api/memory/export',{headers:authHeaders}); if(!r.ok) return; const blob=await r.blob(); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='memory.json'; a.click(); URL.revokeObjectURL(url) } catch{/* ignore */}
+    try { const r = await fetch('/api/memory/export',{headers:authHeaders}); if(!r.ok) { setMemNote({ ok:false, text:`Export failed (${r.status})` }); return } const blob=await r.blob(); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='memory.json'; a.click(); URL.revokeObjectURL(url); setMemNote({ ok:true, text:'Memory exported' }) } catch { setMemNote({ ok:false, text:'Export failed' }) }
   }
 
   async function handleImport(e) {
     const file=e.target.files?.[0]; if(!file) return
-    try { const json=JSON.parse(await file.text()); const r=await fetch('/api/memory/import',{method:'POST',headers:{...authHeaders,'Content-Type':'application/json'},body:JSON.stringify({content:json.content||'',project_summary:json.project_summary||''})}); if(!r.ok) return; const data=await r.json(); setMemData(data); prevMemSig.current=(data.content||'')+'|'+(data.project_summary||''); setMemFlashed(true); setTimeout(()=>setMemFlashed(false),1800) } catch{/* ignore */}
     e.target.value=''
+    let json
+    try { json = JSON.parse(await file.text()) } catch { setMemNote({ ok:false, text:'That file is not valid JSON' }); return }
+    if (!window.confirm('Replace the current memory with this file?')) return
+    const res = await runMem('import', () => apiCall(token, 'POST', '/api/memory/import', { content: json?.content || '', project_summary: json?.project_summary || '' }), 'Memory imported')
+    if (res.ok) showSheet(res.data)
   }
 
   return {
@@ -123,5 +161,7 @@ export default function useMemory(token) {
     saveEdit,
     exportMemory,
     handleImport,
+    memBusy, memNote, setMemNote,
+    scanConflicts, compactMemory, decayMemory, deleteEntity, pruneGraph,
   }
 }

@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import s, { AMBER, NOMINAL, INFOBLUE, TRACK, FG3, FG4 } from '../../../lib/chatStyles.js'
 import { usePanelProps } from '../PanelPropsContext.js'
+import ActionNote from '../ActionNote'
+
+const SCOPES = ['all', 'files', 'conversations', 'memory', 'graph']
 
 const SRC_COLORS = { files: AMBER, conversations: INFOBLUE, memory: NOMINAL, graph: TRACK, action: FG3 }
 
@@ -8,7 +11,7 @@ const SRC_COLORS = { files: AMBER, conversations: INFOBLUE, memory: NOMINAL, gra
 // Absorbs the old SearchPanel.
 export default function CommandPalette({ open, onClose, openDock, onLogout, onToast }) {
   const p = usePanelProps()
-  const { search, conv, modelParams, settings, catalog, selectConv } = p
+  const { search, conv, modelParams, settings, catalog, selectConv, pickModel, openModels } = p
   const [sel, setSel] = useState(0)
   const inputRef = useRef(null)
   const q = search.searchQuery
@@ -48,8 +51,11 @@ export default function CommandPalette({ open, onClose, openDock, onLogout, onTo
       { id: 'mind', label: 'Open dock · Mind (memory / goals / insights)', run: () => openDock('mind', 'memory') },
       { id: 'files', label: 'Open dock · Files', run: () => openDock('files', 'files') },
       { id: 'ops', label: 'Open dock · Ops (usage / log / automations)', run: () => openDock('ops', 'usage') },
+      { id: 'templates', label: 'Open dock · Templates', run: () => openDock('ops', 'templates') },
+      { id: 'account', label: 'Open dock · Account (API key / email / webhook)', run: () => openDock('ops', 'account') },
       { id: 'compare', label: `${modelParams.compareMode ? 'Disable' : 'Enable'} compare mode`, run: () => modelParams.setCompareMode(!modelParams.compareMode) },
-      { id: 'auto', label: 'Model → Auto routing', run: () => modelParams.setSelectedModel('auto') },
+      { id: 'models', label: 'Models: see them all and choose one', run: openModels },
+      { id: 'auto', label: 'Model → Auto routing', run: () => pickModel('auto') },
       { id: 'llama', label: `Model → ${catalog?.roleModels?.llama?.label}`, run: () => modelParams.setSelectedModel('llama') },
       { id: 'coder', label: `Model → ${catalog?.roleModels?.coder?.label}`, run: () => modelParams.setSelectedModel('coder') },
       { id: 'reasoning', label: `Model → ${catalog?.roleModels?.reasoning?.label}`, run: () => modelParams.setSelectedModel('reasoning') },
@@ -57,7 +63,9 @@ export default function CommandPalette({ open, onClose, openDock, onLogout, onTo
     ]
     if (conv.activeConvId) {
       const c = conv.conversations.find(x => x.id === conv.activeConvId)
-      a.splice(1, 0, { id: 'export', label: 'Export this conversation (markdown)', run: () => conv.exportConv(conv.activeConvId, c?.title || 'conversation') })
+      a.splice(1, 0,
+        { id: 'export', label: 'Export this conversation (markdown)', run: () => conv.exportConv(conv.activeConvId, c?.title || 'conversation') },
+        { id: 'export-json', label: 'Export this conversation (JSON)', run: () => conv.exportConv(conv.activeConvId, c?.title || 'conversation', 'json') })
     }
     const staticActions = !q.trim() ? a : a.filter(x => x.label.toLowerCase().includes(q.toLowerCase()))
     return [...staticActions, ...modelActions]
@@ -105,7 +113,14 @@ export default function CommandPalette({ open, onClose, openDock, onLogout, onTo
         <input ref={inputRef} value={q} onChange={e => search.setSearchQuery(e.target.value)}
           onKeyDown={onKey} placeholder="Search conversations, files, memory — or type a command…"
           style={s.paletteInput} />
+        <div style={{ display:'flex', gap:'0.3rem', flexWrap:'wrap', padding:'0.4rem 0.9rem' }}>
+          {SCOPES.map(sc => (
+            <button key={sc} onClick={() => search.setSearchScope(sc)}
+              style={{ ...s.wsPill, ...(search.searchScope === sc ? s.wsPillActive : {}) }}>{sc}</button>
+          ))}
+        </div>
         <div style={s.paletteBody}>
+          <ActionNote note={search.searchError ? { ok: false, text: search.searchError } : null} style={{ padding:'0 0.9rem' }} />
           {search.searchLoading && <div style={{ ...s.paletteGroup }}>Searching…</div>}
           {results.length > 0 && <div style={s.paletteGroup}>Results</div>}
           {rows.map((row, i) => (

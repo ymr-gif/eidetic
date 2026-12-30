@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import s, { GRN, RED, FG3, FG4, CYN, LINE, LINE2, TERM } from '../../../lib/chatStyles.js'
 import { usePanelProps } from '../PanelPropsContext.js'
+import ActionNote from '../ActionNote'
 
 const PRESETS = ['daily', 'weekly', 'monthly']
 
@@ -13,6 +14,9 @@ function runStatus(run) {
 export default function AutomationsPanel() {
   const p = usePanelProps()
   const { autoOpen, setAutoOpen, schedules, schedulesLoading, formOpen, setFormOpen, editTarget, formName, setFormName, formPrompt, setFormPrompt, formSchedule, setFormSchedule, formModel, setFormModel, formSaving, runsMap, runsLoading, expandedId, triggeringId, loadSchedules, saveSchedule, deleteSchedule, toggleActive, triggerRun, openCreate, openEdit, toggleExpanded } = p.auto
+  const { note, loadRuns } = p.auto
+  const { viewFile } = p.files
+  const { fmtDate } = p
   const [customCron, setCustomCron] = useState('')
   const selectedPreset = PRESETS.includes(formSchedule) ? formSchedule : 'custom'
 
@@ -68,11 +72,13 @@ export default function AutomationsPanel() {
                   placeholder="Cron: 0 9 * * 1"
                   style={{ ...inputStyle, fontFamily: 'monospace' }} />
               )}
+              <div style={{ ...s.usageKey, marginTop: '0.3rem' }}>Set in UTC. The list shows your local time.</div>
             </div>
             <div>
               <div style={s.editLabel}>Model override (optional)</div>
               <input value={formModel} onChange={e => setFormModel(e.target.value)} placeholder="e.g. llama" style={inputStyle} />
             </div>
+            <ActionNote note={note} />
           </div>
           <div style={{ padding: '0.75rem 1.25rem', borderTop: `1px solid ${LINE}`, display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', flexShrink: 0 }}>
             <button onClick={() => setFormOpen(false)} style={s.cancelBtn}>Cancel</button>
@@ -84,6 +90,7 @@ export default function AutomationsPanel() {
       )}
 
       <div style={s.toolLogBody}>
+        <ActionNote note={note} />
         {schedulesLoading && schedules.length === 0 && <p style={s.emptyMem}>Loading…</p>}
         {!schedulesLoading && schedules.length === 0 && (
           <p style={s.emptyMem}>No schedules yet.<br /><span style={{ fontSize: '0.75rem' }}>Use + New to automate a prompt.</span></p>
@@ -92,10 +99,13 @@ export default function AutomationsPanel() {
           <div key={sc.id} style={{ ...s.toolLogRow, marginBottom: '8px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <span style={{ flex: 1, fontSize: '17px', color: '#ffffff', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sc.name}</span>
-              <span style={{ fontSize: '13px', fontFamily: TERM, color: CYN, background: 'rgba(79,156,240,0.10)', border: `1px solid rgba(79,156,240,0.40)`, padding: '1px 5px', flexShrink: 0 }}>{sc.schedule}</span>
+              <span style={{ fontSize: '13px', fontFamily: TERM, color: CYN, background: 'rgba(79,156,240,0.10)', border: `1px solid rgba(79,156,240,0.40)`, padding: '1px 5px', flexShrink: 0 }}>{sc.cron_expr}</span>
             </div>
             <div style={{ fontSize: '14px', color: FG4, marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {sc.prompt?.slice(0, 80)}{sc.prompt?.length > 80 ? '…' : ''}
+            </div>
+            <div style={{ fontSize: '13px', color: FG4, marginTop: '2px', fontFamily: TERM }}>
+              Last {sc.last_run_at ? fmtDate(sc.last_run_at) : 'never'} · Next {sc.is_active && sc.next_run_at ? fmtDate(sc.next_run_at) : '—'}
             </div>
             <div style={{ display: 'flex', gap: '0.3rem', marginTop: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
               <button onClick={() => toggleActive(sc)} style={{ ...s.attachBtn, ...(sc.is_active ? s.attachedBtn : {}), fontSize: '0.68rem' }}>
@@ -114,6 +124,7 @@ export default function AutomationsPanel() {
             </div>
             {expandedId === sc.id && (
               <div style={{ marginTop: '0.5rem', borderTop: `1px solid ${LINE}`, paddingTop: '0.4rem' }}>
+                <button onClick={() => loadRuns(sc.id)} disabled={!!runsLoading[sc.id]} style={{ ...s.attachBtn, fontSize: '0.68rem' }}>↻ Refresh runs</button>
                 {runsLoading[sc.id] && <div style={{ fontSize: '14px', color: FG4, textAlign: 'center' }}>Loading…</div>}
                 {!runsLoading[sc.id] && (!runsMap[sc.id] || runsMap[sc.id].length === 0) && (
                   <div style={{ fontSize: '14px', color: FG4, textAlign: 'center' }}>No runs yet</div>
@@ -126,6 +137,9 @@ export default function AutomationsPanel() {
                       <span style={{ color: FG4, flexShrink: 0, whiteSpace: 'nowrap' }}>
                         {run.started_at ? new Date(run.started_at).toLocaleString() : '—'}
                       </span>
+                      {run.output_file_id && (
+                        <button onClick={async () => { const r = await viewFile(run.output_file_id); if (!r.ok) p.showToast(`Could not open the file: ${r.error}`) }} style={{ ...s.attachBtn, fontSize: '0.68rem' }}>Read answer</button>
+                      )}
                       {run.error && <span style={{ color: RED, flex: 1, wordBreak: 'break-word' }}>{run.error}</span>}
                     </div>
                   )

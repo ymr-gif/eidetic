@@ -1,4 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
+import { apiCall } from '../lib/api.js'
+
+// The backend mounts this router under its own /api prefix and the proxy strips one /api,
+// so the browser has to send two.
+const BASE = '/api/api/notifications'
 
 function urlBase64ToUint8Array(base64) {
   const padded = base64.replace(/[-_]/g, c => (c === '-' ? '+' : '/')) + '='.repeat((4 - base64.length % 4) % 4)
@@ -11,8 +16,7 @@ export default function useNotificationPrefs(token) {
   const [vapidPublicKey, setVapidPublicKey] = useState(null)
   const [pushSupported, setPushSupported] = useState(false)
   const [pushSubscribed, setPushSubscribed] = useState(false)
-
-  const authHeaders = { 'Authorization': `Bearer ${token}` }
+  const [prefsError, setPrefsError] = useState('')
 
   // detect push support + register SW
   useEffect(() => {
@@ -27,22 +31,14 @@ export default function useNotificationPrefs(token) {
   // fetch prefs + vapid key on mount
   const load = useCallback(async () => {
     setPrefsLoading(true)
-    try {
-      const r = await fetch('/api/notifications/preferences', { headers: authHeaders })
-      if (r.ok) {
-        const d = await r.json()
-        setPrefs(d)
-        setPushSubscribed(d.push_enabled === true)
-      }
-    } catch { /* ignore */ }
+    const r = await apiCall(token, 'GET', `${BASE}/preferences`)
+    if (r.ok) {
+      setPrefs(r.data)
+      setPushSubscribed(r.data.push_enabled === true)
+    } else setPrefsError(r.error)
 
-    try {
-      const r = await fetch('/api/notifications/vapid-public-key')
-      if (r.ok) {
-        const d = await r.json()
-        setVapidPublicKey(d.public_key || null)
-      }
-    } catch { /* ignore */ }
+    const key = await apiCall(null, 'GET', `${BASE}/vapid-public-key`)
+    if (key.ok) setVapidPublicKey(key.data?.public_key || null)
 
     setPrefsLoading(false)
   }, [token])
@@ -50,14 +46,12 @@ export default function useNotificationPrefs(token) {
   useEffect(() => { load() }, [load])
 
   async function updatePrefs(partial) {
+    const before = prefs
+    setPrefsError('')
     setPrefs(p => p ? { ...p, ...partial } : p)
-    try {
-      await fetch('/api/notifications/preferences', {
-        method: 'PATCH',
-        headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify(partial),
-      })
-    } catch { /* ignore */ }
+    const r = await apiCall(token, 'PATCH', `${BASE}/preferences`, partial)
+    if (!r.ok) { setPrefs(before); setPrefsError(r.error) }
+    return r
   }
 
   async function subscribePush() {
@@ -72,16 +66,12 @@ export default function useNotificationPrefs(token) {
         })
       }
       const body = sub.toJSON()
-      const r = await fetch('/api/notifications/push/subscribe', {
-        method: 'POST',
-        headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ endpoint: body.endpoint, p256dh: body.keys.p256dh, auth: body.keys.auth }),
-      })
-      if (r.ok) {
-        setPushSubscribed(true)
-        await updatePrefs({ push_enabled: true })
-      }
-    } catch { /* ignore */ }
+      const r = await apiCall(token, 'POST', `${BASE}/push/subscribe`,
+        { endpoint: body.endpoint, p256dh: body.keys.p256dh, auth: body.keys.auth })
+      if (!r.ok) { setPrefsError(r.error); return }
+      setPushSubscribed(true)
+      await updatePrefs({ push_enabled: true })
+    } catch (e) { setPrefsError(`Push could not be turned on: ${e.message}`) }
   }
 
   async function unsubscribePush() {
@@ -99,10 +89,10 @@ export default function useNotificationPrefs(token) {
       if (pushSubscribed) {
         await unsubscribePush()
       } else {
-        if (Notification.permission === 'denied') return
+        if (Notification.permission === 'denied') { setPrefsError('Notifications are blocked for this site in the browser'); return }
         if (Notification.permission === 'default') {
           const result = await Notification.requestPermission()
-          if (result !== 'granted') return
+          if (result !== 'granted') { setPrefsError('Notifications were not allowed'); return }
         }
         await subscribePush()
       }
@@ -114,7 +104,7 @@ export default function useNotificationPrefs(token) {
   }
 
   return {
-    prefs, prefsLoading, vapidPublicKey, pushSupported, pushSubscribed,
+    prefs, prefsLoading, prefsError, vapidPublicKey, pushSupported, pushSubscribed,
     togglePref, updatePrefs,
   }
 }

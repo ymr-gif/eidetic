@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import s, { LAYERS } from '../../lib/chatStyles.js'
+import { errorText } from '../../lib/api.js'
 import { fmtDate, parseMemory, computeDiff } from '../../lib/chatUtils.js'
 
 import useConversations from '../../hooks/useConversations.js'
@@ -31,12 +32,14 @@ import FileViewer from './FileViewer'
 import OnboardingModal from './OnboardingModal'
 import TelemetryStrip from './TelemetryStrip'
 import Dock, { DOCK_GROUPS } from './Dock'
+import Placeholders from './Placeholders'
 import CommandPalette from './CommandPalette'
+import ModelPicker from './ModelPicker'
 
-export default function Chat({ token, onLogout }) {
-  const conv = useConversations(token)
+export default function Chat({ token, onLogout, onSignedOut }) {
+  const conv = useConversations(token, showToast)
   const mem = useMemory(token)
-  const settings = useSettings(token, conv.activeConvId, conv.setConversations)
+  const settings = useSettings(token, conv.activeConvId, conv.conversations, conv.setConversations)
   const files = useFiles(token, conv.activeConvId)
   const toolLog = useToolLogs(token, conv.activeConvId)
   const usage = useUsage(token)
@@ -51,7 +54,7 @@ export default function Chat({ token, onLogout }) {
   const integ  = useIntegrations(token)
   const onboarding = useOnboarding(token)
   const notificationPrefs = useNotificationPrefs(token)
-  const voice  = useVoice(token, (text) => conv.setInput(text))
+  const voice  = useVoice(token, (text) => conv.setInput(text), showToast)
 
   const [userRole, setUserRole] = useState(null)
   const [pendingCalendarWrite, setPendingCalendarWrite] = useState(null)
@@ -61,6 +64,7 @@ export default function Chat({ token, onLogout }) {
   const [dockTab, setDockTab] = useState(null)
   const [dockSub, setDockSub] = useState(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [modelsOpen, setModelsOpen] = useState(false)
   const [lastTtft, setLastTtft] = useState(null)
   const [linkFault, setLinkFault] = useState(false)
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 900px)').matches)
@@ -69,11 +73,13 @@ export default function Chat({ token, onLogout }) {
   const importRef = useRef(null)
   const authHeaders = { 'Authorization': `Bearer ${token}` }
 
+  const [picture, setPicture] = useState(null) // { name, mime, b64 } sent with the next message
+
   const { send } = useStreamChat({
-    token, conv, modelParams, mem, insights, catalog, onLogout,
+    picture, setPicture,
+    token, conv, modelParams, mem, insights, catalog, onSignedOut,
     onCalendarWrite: setPendingCalendarWrite,
     onTtft: setLastTtft, onLinkState: setLinkFault,
-    onModelNotice: showToast,
   })
 
   function openDock(tab, sub) {
@@ -86,14 +92,8 @@ export default function Chat({ token, onLogout }) {
     openDock(tab)
   }
 
-  // cross-hook: selectConv → settings
   function selectConv(id) {
-    const c = conv.selectConv(id)
-    if (c) {
-      settings.setEditSysPrompt(c.system_prompt || '')
-      settings.setEditLockModel(c.locked_model || '')
-      settings.setConvLockModelAvailable(c.locked_model_available ?? true)
-    }
+    conv.selectConv(id)
     if (narrow) setRailOpen(false)
   }
 
@@ -102,11 +102,28 @@ export default function Chat({ token, onLogout }) {
     setTimeout(() => setToastMsg(null), 5000)
   }
 
+  // Choose a model for the open chat, or for the next new one. The chat keeps it, also after a
+  // reload. 'auto' takes the choice off again. A model button pressed before would win over the
+  // choice, so it is let go.
+  async function pickModel(id) {
+    const next = id === 'auto' ? '' : id
+    if (next && !conv.activeConvId && conv.loading) {
+      showToast('Wait for this answer, then choose a model.')
+      return
+    }
+    modelParams.setSelectedModel('auto')
+    if (!conv.activeConvId) { modelParams.setNextChatModel(next); return }
+    if (next === conv.convLockModel) return
+    const res = await settings.lockModel(next)
+    if (!res.ok) { showToast(`Model not changed: ${res.error}`); catalog.refresh() }
+  }
+
   async function handleAcceptWrite(fact) {
     try {
       const r = await fetch('/api/memory/write', { method:'POST', headers:{...authHeaders,'Content-Type':'application/json'}, body:JSON.stringify({ fact }) })
-      if (r.ok) conv.setPendingWriteFact(null)
-    } catch { /* ignore */ }
+      if (r.ok) { conv.setPendingWriteFact(null); showToast('Saved to memory') }
+      else showToast(`Not saved: ${errorText(r.status, await r.json().catch(() => null))}`)
+    } catch { showToast('Not saved: could not reach the server') }
   }
 
   function handleDismissWrite() {
@@ -136,6 +153,14 @@ export default function Chat({ token, onLogout }) {
     setPendingCalendarWrite(null)
   }
 
+  // The model the next message goes to: a pressed model button wins over the model the chat keeps.
+  const lock = conv.activeConvId ? conv.convLockModel : modelParams.nextChatModel
+  const chosenModel = modelParams.selectedModel !== 'auto' ? modelParams.selectedModel
+    : lock ? catalog.roleKeyForId(lock) || lock : 'auto'
+  const chosenModelId = catalog.roleModels[chosenModel]?.id || chosenModel
+  // Still the chat's choice, but not answering now: Auto answers until it is back.
+  const chosenModelDown = !!conv.activeConvId && !!lock && modelParams.selectedModel === 'auto' && settings.convLockModelAvailable === false
+
   // memory panel derived
   const sections        = useMemo(() => parseMemory(mem.memData?.content), [mem.memData?.content])
   const projectSections = useMemo(() => parseMemory(mem.memData?.project_summary), [mem.memData?.project_summary])
@@ -145,12 +170,12 @@ export default function Chat({ token, onLogout }) {
   const diffTarget      = useMemo(() => mem.diffIdx !== null ? mem.memHistory[mem.diffIdx] : null, [mem.diffIdx, mem.memHistory])
   const diffLines       = useMemo(() => diffTarget ? computeDiff((diffTarget.content||'')+'\n'+(diffTarget.project_summary||''), (mem.memData?.content||'')+'\n'+(mem.memData?.project_summary||'')) : [], [diffTarget, mem.memData])
 
-  const ctx = { token, conv, mem, settings, files, toolLog, usage, admin, adminModels, insights, modelParams, catalog, search, auto, goals, integ, onboarding, notificationPrefs, voice, hasMemory, sections, projectSections, wordCount, panelSlide, diffTarget, diffLines, importRef, selectConv, handleAcceptWrite, handleDismissWrite, showToast, fmtDate }
+  const ctx = { token, conv, mem, settings, files, toolLog, usage, admin, adminModels, insights, modelParams, catalog, search, auto, goals, integ, chosenModelId, onboarding, notificationPrefs, voice, hasMemory, sections, projectSections, wordCount, panelSlide, diffTarget, diffLines, importRef, selectConv, pickModel, openModels: () => setModelsOpen(true), handleAcceptWrite, handleDismissWrite, showToast, fmtDate }
 
   // fetch user role on mount
   useEffect(() => {
     fetch('/api/auth/me', { headers: authHeaders })
-      .then(r => r.ok ? r.json() : null)
+      .then(r => { if (r.status === 401) onSignedOut(); return r.ok ? r.json() : null })
       .then(d => { if (d) setUserRole(d.role) }).catch(() => {})
   }, [])
 
@@ -214,6 +239,7 @@ export default function Chat({ token, onLogout }) {
                   searchLoading={conv.searchLoading}
                   newChat={conv.newChat}
                   deleteConv={conv.deleteConv}
+                  renameConv={conv.renameConv}
                   exportConv={conv.exportConv}
                 />
               )}
@@ -223,6 +249,7 @@ export default function Chat({ token, onLogout }) {
               <MessageList
                 messages={conv.messages}
                 activeConvId={conv.activeConvId}
+                emptyNote={conv.emptyNote}
                 bottomRef={conv.bottomRef}
                 proactive={conv.proactive}
                 setProactive={conv.setProactive}
@@ -240,8 +267,11 @@ export default function Chat({ token, onLogout }) {
                 roleKeyForId={catalog.roleKeyForId}
               />
 
+              <Placeholders emptyChat={conv.messages.length === 0} onPick={conv.setInput} />
+
               <ModelToolbar
-                selectedModel={modelParams.selectedModel}
+                selectedModel={chosenModel}
+                selectedModelDown={chosenModelDown}
                 setSelectedModel={modelParams.setSelectedModel}
                 compareMode={modelParams.compareMode}
                 setCompareMode={modelParams.setCompareMode}
@@ -266,7 +296,10 @@ export default function Chat({ token, onLogout }) {
                 loading={conv.loading}
                 send={send}
                 voice={voice}
+                picture={picture} setPicture={setPicture} onPictureError={showToast}
                 catalog={catalog}
+                onPickModel={pickModel}
+                onOpenModels={() => setModelsOpen(true)}
                 compareModels={modelParams.compareModels}
                 setCompareModels={modelParams.setCompareModels}
               />
@@ -285,6 +318,8 @@ export default function Chat({ token, onLogout }) {
 
         <SettingsModal />
         <FileViewer />
+        <ModelPicker open={modelsOpen} onClose={() => setModelsOpen(false)} catalog={catalog}
+          currentId={chosenModelId} onPick={id => { modelParams.setCompareMode(false); pickModel(id) }} />
         <OnboardingModal />
         <CommandPalette
           open={paletteOpen}

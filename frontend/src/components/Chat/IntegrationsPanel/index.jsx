@@ -1,11 +1,20 @@
+import { useState } from 'react'
 import s, { GRN, RED, AMB, FG2, FG3, FG4, CYN, LINE, LINE2, TERM, DISP } from '../../../lib/chatStyles.js'
 import { usePanelProps } from '../PanelPropsContext.js'
+import ActionNote from '../ActionNote'
 
 export default function IntegrationsPanel() {
   const p = usePanelProps()
   const { integOpen, setIntegOpen, sources, loading, syncing, errorMsg, popupBlocked,
     connectedTypes, CONNECTOR_LABELS, CONNECTOR_TYPES, ENABLED_CONNECTOR_TYPES,
-    deleteSource, syncSource, startOAuth, statusLabel, loadSources } = p.integ
+    deleteSource, syncSource, startOAuth, statusLabel, loadSources, okMsg, patchSource } = p.integ
+  const [edit, setEdit] = useState(null) // { id, name, resource }
+  const editInput = { ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize: '0.82rem', boxSizing: 'border-box', marginTop: '0.4rem' }
+
+  async function saveEdit() {
+    const ok = await patchSource(edit.id, { display_name: edit.name, resource_id: edit.resource }, 'Source updated')
+    if (ok) setEdit(null)
+  }
 
   const upcoming = CONNECTOR_TYPES.filter(t => !ENABLED_CONNECTOR_TYPES.includes(t))
 
@@ -44,6 +53,8 @@ export default function IntegrationsPanel() {
             {errorMsg}
           </div>
         )}
+
+        <ActionNote note={okMsg ? { ok: true, text: okMsg } : null} />
 
         {popupBlocked && (
           <div style={{ color: AMB, fontSize: '14px', fontFamily: TERM, marginBottom: '0.75rem', padding: '0.4rem 0.5rem', border: `1px solid ${AMB}`, background: 'rgba(242,163,60,0.08)' }}>
@@ -93,10 +104,32 @@ export default function IntegrationsPanel() {
                       style={{ ...s.attachBtn, fontSize: '0.68rem', color: GRN, borderColor: 'rgba(85,214,124,0.40)' }}>
                       {syncing.has(src.id) ? '…' : '⟳ Sync'}
                     </button>
+                    {(src.status === 'active' || src.status === 'paused') && (
+                      <button style={{ ...s.attachBtn, fontSize: '0.68rem' }}
+                        onClick={() => src.status === 'paused'
+                          ? patchSource(src.id, { status: 'active' }, 'Source resumed')
+                          : patchSource(src.id, { status: 'paused' }, 'Source paused')}>
+                        {src.status === 'paused' ? 'Resume' : 'Pause'}
+                      </button>
+                    )}
+                    <button style={{ ...s.attachBtn, fontSize: '0.68rem' }}
+                      onClick={() => setEdit(edit?.id === src.id ? null : { id: src.id, name: src.display_name || '', resource: src.resource_id || '' })}>
+                      Edit
+                    </button>
                     <div style={{ flex: 1 }} />
                     <button onClick={() => { if (window.confirm('Remove this integration?')) deleteSource(src.id) }}
                       style={s.delBtn}>🗑</button>
                   </div>
+                  {edit?.id === src.id && (
+                    <div>
+                      <input value={edit.name} onChange={e => setEdit({ ...edit, name: e.target.value })} placeholder="Name" style={editInput} />
+                      <input value={edit.resource} onChange={e => setEdit({ ...edit, resource: e.target.value })} placeholder="Folder, calendar or repository id" style={editInput} />
+                      <div style={s.editBtns}>
+                        <button onClick={saveEdit} style={s.saveBtn}>Save</button>
+                        <button onClick={() => setEdit(null)} style={s.cancelBtn}>Cancel</button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )
             })}

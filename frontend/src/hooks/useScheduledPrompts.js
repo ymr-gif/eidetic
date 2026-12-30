@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
+import { apiCall } from '../lib/api.js'
 
 export default function useScheduledPrompts(token) {
   const [autoOpen, setAutoOpen]               = useState(false)
@@ -16,82 +17,79 @@ export default function useScheduledPrompts(token) {
   const [expandedId, setExpandedId]           = useState(null)
   const [triggeringId, setTriggeringId]       = useState(null)
 
-  const authHeaders = { 'Authorization': `Bearer ${token}` }
+  const [note, setNote]                       = useState(null)
+
+  const fail = r => setNote({ ok: false, text: r.error })
 
   const loadSchedules = useCallback(async () => {
     setSchedulesLoading(true)
-    try {
-      const r = await fetch('/api/scheduled-prompts', { headers: authHeaders })
-      if (r.ok) setSchedules(await r.json())
-    } catch { /* ignore */ } finally { setSchedulesLoading(false) }
+    const r = await apiCall(token, 'GET', '/api/scheduled-prompts')
+    if (r.ok) setSchedules(r.data); else fail(r)
+    setSchedulesLoading(false)
   }, [token])
 
   useEffect(() => { if (autoOpen) loadSchedules() }, [autoOpen])
 
   async function saveSchedule() {
-    setFormSaving(true)
-    try {
-      const body = { name: formName, prompt: formPrompt, schedule: formSchedule }
-      if (formModel) body.model_override = formModel
-      const url    = editTarget ? `/api/scheduled-prompts/${editTarget.id}` : '/api/scheduled-prompts'
-      const method = editTarget ? 'PATCH' : 'POST'
-      const r = await fetch(url, { method, headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      if (r.ok) { await loadSchedules(); setFormOpen(false) }
-    } catch { /* ignore */ } finally { setFormSaving(false) }
+    setFormSaving(true); setNote(null)
+    const body = { name: formName, prompt: formPrompt, schedule: formSchedule, model_override: formModel.trim() || null }
+    const r = editTarget
+      ? await apiCall(token, 'PATCH', `/api/scheduled-prompts/${editTarget.id}`, body)
+      : await apiCall(token, 'POST', '/api/scheduled-prompts', body)
+    if (r.ok) { await loadSchedules(); setFormOpen(false); setNote({ ok: true, text: 'Schedule saved' }) }
+    else fail(r)
+    setFormSaving(false)
   }
 
   async function deleteSchedule(id) {
-    try {
-      await fetch(`/api/scheduled-prompts/${id}`, { method: 'DELETE', headers: authHeaders })
-      setSchedules(prev => prev.filter(s => s.id !== id))
-      if (expandedId === id) setExpandedId(null)
-    } catch { /* ignore */ }
+    if (!window.confirm('Delete this schedule?')) return
+    setNote(null)
+    const r = await apiCall(token, 'DELETE', `/api/scheduled-prompts/${id}`)
+    if (!r.ok) { fail(r); return }
+    setSchedules(prev => prev.filter(s => s.id !== id))
+    if (expandedId === id) setExpandedId(null)
+    setNote({ ok: true, text: 'Schedule deleted' })
   }
 
   async function toggleActive(sc) {
-    try {
-      const r = await fetch(`/api/scheduled-prompts/${sc.id}`, {
-        method: 'PATCH',
-        headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ is_active: !sc.is_active }),
-      })
-      if (r.ok) setSchedules(prev => prev.map(s => s.id === sc.id ? { ...s, is_active: !sc.is_active } : s))
-    } catch { /* ignore */ }
+    setNote(null)
+    const r = await apiCall(token, 'PATCH', `/api/scheduled-prompts/${sc.id}`, { is_active: !sc.is_active })
+    if (r.ok) setSchedules(prev => prev.map(s => s.id === sc.id ? { ...s, is_active: !sc.is_active } : s))
+    else fail(r)
   }
 
   async function triggerRun(id) {
-    setTriggeringId(id)
-    try {
-      await fetch(`/api/scheduled-prompts/${id}/run`, { method: 'POST', headers: authHeaders })
-      if (expandedId === id) loadRuns(id)
-    } catch { /* ignore */ } finally { setTriggeringId(null) }
+    setTriggeringId(id); setNote(null)
+    const r = await apiCall(token, 'POST', `/api/scheduled-prompts/${id}/run`)
+    if (r.ok) { setNote({ ok: true, text: 'Run started' }); setExpandedId(id); loadRuns(id) }
+    else fail(r)
+    setTriggeringId(null)
   }
 
   async function loadRuns(id) {
     setRunsLoading(prev => ({ ...prev, [id]: true }))
-    try {
-      const r = await fetch(`/api/scheduled-prompts/${id}/runs`, { headers: authHeaders })
-      if (r.ok) { const data = await r.json(); setRunsMap(prev => ({ ...prev, [id]: data })) }
-    } catch { /* ignore */ } finally { setRunsLoading(prev => ({ ...prev, [id]: false })) }
+    const r = await apiCall(token, 'GET', `/api/scheduled-prompts/${id}/runs`)
+    if (r.ok) setRunsMap(prev => ({ ...prev, [id]: r.data })); else fail(r)
+    setRunsLoading(prev => ({ ...prev, [id]: false }))
   }
 
   function openCreate() {
     setEditTarget(null)
     setFormName(''); setFormPrompt(''); setFormSchedule('daily'); setFormModel('')
-    setFormOpen(true)
+    setNote(null); setFormOpen(true)
   }
 
   function openEdit(sc) {
     setEditTarget(sc)
-    setFormName(sc.name); setFormPrompt(sc.prompt || ''); setFormSchedule(sc.schedule || 'daily')
+    setFormName(sc.name); setFormPrompt(sc.prompt || ''); setFormSchedule(sc.cron_expr || 'daily')
     setFormModel(sc.model_override || '')
-    setFormOpen(true)
+    setNote(null); setFormOpen(true)
   }
 
   function toggleExpanded(id) {
     if (expandedId === id) { setExpandedId(null); return }
     setExpandedId(id)
-    if (!runsMap[id]) loadRuns(id)
+    loadRuns(id)
   }
 
   return {
@@ -106,6 +104,8 @@ export default function useScheduledPrompts(token) {
     formSaving,
     runsMap, runsLoading,
     expandedId, triggeringId,
+    note,
+    loadRuns,
     loadSchedules,
     saveSchedule,
     deleteSchedule,

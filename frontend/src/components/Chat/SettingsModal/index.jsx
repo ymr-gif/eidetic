@@ -14,18 +14,19 @@ const ROLE_KEYS = ['llama', 'coder', 'reasoning']
 
 export default function SettingsModal() {
   const p = usePanelProps()
-  const { settingsOpen, setSettingsOpen, editSysPrompt, setEditSysPrompt, editLockModel, setEditLockModel, saveSettings, settingsSaving, settingsError, convLockModel, convLockModelAvailable } = p.settings
-  const { prefs, prefsLoading, vapidPublicKey, pushSupported, togglePref } = p.notificationPrefs || {}
+  const { settingsOpen, setSettingsOpen, editSysPrompt, setEditSysPrompt, editLockModel, setEditLockModel, saveSettings, settingsSaving, settingsError, convLockModelAvailable } = p.settings
+  const { convLockModel } = p.conv
+  const { prefs, prefsLoading, prefsError, vapidPublicKey, pushSupported, togglePref } = p.notificationPrefs || {}
   const catalog = p.catalog
   const [modelFilter, setModelFilter] = useState('')
   const isRolePick = editLockModel === '' || ROLE_KEYS.includes(editLockModel)
 
   const filteredCatalogModels = useMemo(() => {
     const needle = modelFilter.trim().toLowerCase()
-    const list = catalog?.catalogModels || []
-    if (!needle) return list.slice(0, 20)
+    // the three role models as well: a search that skips them looks broken
+    const list = [...(catalog?.roleModelList || []), ...(catalog?.catalogModels || [])]
     return list.filter(m => m.id.toLowerCase().includes(needle) || (m.label || '').toLowerCase().includes(needle)).slice(0, 20)
-  }, [modelFilter, catalog?.catalogModels])
+  }, [modelFilter, catalog?.models])
 
   if (!settingsOpen) return null
   return (
@@ -60,14 +61,14 @@ export default function SettingsModal() {
 
         <div style={{ marginTop:'0.6rem' }}>
           <input value={modelFilter} onChange={e => setModelFilter(e.target.value)}
-            placeholder="Search other live models…" style={s.sideSearchInput} />
+            placeholder="Search models…" aria-label="Search models" style={s.sideSearchInput} />
           {modelFilter.trim() && (
             <div style={{ maxHeight:'140px', overflowY:'auto', border:`1px solid #2a4160`, borderRadius:'3px', marginTop:'0.3rem' }}>
               {filteredCatalogModels.length === 0 && (
                 <div style={{ padding:'0.4rem 0.6rem', fontSize:'12px', color:FG4 }}>No matches</div>
               )}
               {filteredCatalogModels.map(m => (
-                <div key={m.id} onClick={() => { setEditLockModel(m.id); setModelFilter('') }}
+                <div key={m.id} onClick={() => { setEditLockModel(m.role || m.id); setModelFilter('') }}
                   style={{ padding:'0.4rem 0.6rem', fontSize:'13px', color: editLockModel === m.id ? AMBER : FG3, cursor:'pointer' }}>
                   {m.label || m.id}
                 </div>
@@ -117,6 +118,7 @@ export default function SettingsModal() {
           ) : (
             <div style={{ fontFamily:'inherit', fontSize:'13px', color:ALERT }}>Failed to load preferences</div>
           )}
+          {prefsError && <div role="status" style={{ fontSize:'13px', color:ALERT, marginTop:'0.4rem' }}>{prefsError}</div>}
         </div>
       </div>
       <div style={s.settingsFooter}>

@@ -1,6 +1,7 @@
 import s, { LINE, CYN } from '../../../lib/chatStyles.js'
 import { fmtDate } from '../../../lib/chatUtils.js'
 import { usePanelProps } from '../PanelPropsContext.js'
+import ActionNote from '../ActionNote'
 
 export default function InsightsPanel() {
   const p = usePanelProps()
@@ -14,6 +15,7 @@ export default function InsightsPanel() {
         </div>
       </div>
       <div style={s.insightsBody}>
+        <ActionNote note={p.insights.insightsNote} />
         {insightsLoading && insights.length === 0 && <p style={s.emptyMem}>Loading…</p>}
         {!insightsLoading && insights.length === 0 && (
           <p style={s.emptyMem}>No insights yet.<br /><span style={{ fontSize:'0.75rem' }}>Generated after every 10 exchanges.</span></p>

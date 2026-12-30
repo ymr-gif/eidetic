@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
+import { apiCall } from '../lib/api.js'
 
 const CONNECTOR_LABELS = {
   google_drive: 'Google Drive',
@@ -34,6 +35,7 @@ export default function useIntegrations(token) {
   const [loading, setLoading] = useState(false)
   const [syncing, setSyncing] = useState(new Set())
   const [errorMsg, setErrorMsg] = useState('')
+  const [okMsg, setOkMsg] = useState('')
   const [popupBlocked, setPopupBlocked] = useState(false)
   const [enabledConnectorTypes, setEnabledConnectorTypes] = useState([])
 
@@ -54,14 +56,10 @@ export default function useIntegrations(token) {
   const loadSources = useCallback(async () => {
     setLoading(true)
     setErrorMsg('')
-    try {
-      const r = await fetch('/api/integrations', { headers: authHeaders })
-      if (r.ok) setSources(await r.json())
-    } catch {
-      setErrorMsg('Failed to load integrations')
-    } finally {
-      setLoading(false)
-    }
+    const res = await apiCall(token, 'GET', '/api/integrations')
+    if (res.ok) setSources(res.data || [])
+    else setErrorMsg(res.error)
+    setLoading(false)
   }, [token])
 
   useEffect(() => {
@@ -83,14 +81,20 @@ export default function useIntegrations(token) {
   async function syncSource(id) {
     setSyncing(prev => new Set(prev).add(id))
     setErrorMsg('')
-    try {
-      await fetch(`/api/integrations/${id}/sync`, { method: 'POST', headers: authHeaders })
-      setTimeout(() => loadSources(), 3000)
-    } catch {
-      setErrorMsg('Failed to trigger sync')
-    } finally {
-      setSyncing(prev => { const n = new Set(prev); n.delete(id); return n })
-    }
+    setOkMsg('')
+    const res = await apiCall(token, 'POST', `/api/integrations/${id}/sync`)
+    if (res.ok) { setOkMsg('Sync started'); setTimeout(() => loadSources(), 3000) }
+    else setErrorMsg(res.error)
+    setSyncing(prev => { const n = new Set(prev); n.delete(id); return n })
+  }
+
+  // patch: { status: 'active' | 'paused' } or { display_name, resource_id }
+  async function patchSource(id, patch, doneText) {
+    setErrorMsg(''); setOkMsg('')
+    const res = await apiCall(token, 'PATCH', `/api/integrations/${id}`, patch)
+    if (res.ok) { setSources(prev => prev.map(s => s.id === id ? res.data : s)); setOkMsg(doneText) }
+    else setErrorMsg(res.error)
+    return res.ok
   }
 
   function startOAuth(type) {
@@ -117,6 +121,7 @@ export default function useIntegrations(token) {
     switch (status) {
       case 'active':    return { text: 'Connected', color: '#55d67c' }
       case 'syncing':   return { text: 'Syncing…',  color: '#f2a33c' }
+      case 'paused':    return { text: 'Paused',    color: '#f2a33c' }
       case 'error':     return { text: 'Error',     color: '#e5534b' }
       default:          return { text: status,      color: '#8ba3bd' }
     }
@@ -127,6 +132,7 @@ export default function useIntegrations(token) {
     sources, loading, syncing, errorMsg, popupBlocked,
     connectedTypes,
     CONNECTOR_LABELS, CONNECTOR_TYPES, ENABLED_CONNECTOR_TYPES: enabledConnectorTypes,
+    okMsg, patchSource,
     loadSources, deleteSource, syncSource, startOAuth, statusLabel,
   }
 }

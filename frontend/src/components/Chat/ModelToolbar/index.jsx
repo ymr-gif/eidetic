@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import s, { NOMINAL } from '../../../lib/chatStyles.js'
 import ParamSlider from '../../ParamSlider.jsx'
 import ComparePicker from './ComparePicker.jsx'
@@ -10,9 +10,10 @@ const ROLE_KEYS = ['llama', 'coder', 'reasoning']
 // long, while the " · fast"/" · code"/" · reasoning" suffix that actually disambiguates always
 // stays fully visible.
 const PILL_LABEL_MAX = '150px'
+const PICTURE_MAX_B64 = 2_097_152 // backend limit on image_b64
 
 export default function ModelToolbar({
-  selectedModel, setSelectedModel,
+  selectedModel, setSelectedModel, selectedModelDown,
   compareMode, setCompareMode,
   compareModels, setCompareModels,
   paramsOpen, setParamsOpen,
@@ -23,8 +24,27 @@ export default function ModelToolbar({
   input, setInput, loading,
   send,
   voice,
+  picture, setPicture, onPictureError,
   catalog,
+  onPickModel, onOpenModels,
 }) {
+  const pictureRef = useRef(null)
+
+  function pickPicture(e) {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (!f) return
+    if (!f.type.startsWith('image/')) { onPictureError?.('That file is not a picture'); return }
+    const reader = new FileReader()
+    reader.onerror = () => onPictureError?.('Could not read that picture')
+    reader.onload = () => {
+      const b64 = String(reader.result).split(',')[1] || ''
+      if (b64.length > PICTURE_MAX_B64) { onPictureError?.('That picture is too big. The limit is 1.5 MB.'); return }
+      setPicture({ name: f.name, mime: f.type, b64 })
+    }
+    reader.readAsDataURL(f)
+  }
+
   const [comparePickerOpen, setComparePickerOpen] = useState(false)
   const catalogSelected = selectedModel !== 'auto' && !ROLE_KEYS.includes(selectedModel)
 
@@ -33,7 +53,7 @@ export default function ModelToolbar({
       <div style={s.toolbarWrap}>
         <div style={s.toolbar}>
           <div style={s.modelPills}>
-            <button onClick={() => setSelectedModel('auto')}
+            <button onClick={() => onPickModel('auto')}
               style={{ ...s.pill, ...(selectedModel === 'auto' ? s.pillActive : {}) }}>
               Auto
             </button>
@@ -56,12 +76,17 @@ export default function ModelToolbar({
             })}
             {catalogSelected && (
               <span style={{ ...s.pill, ...s.pillActive, display:'inline-flex', alignItems:'center', gap:'0.35rem' }}>
-                {catalog?.labelFor(selectedModel) || selectedModel}
-                <span style={s.chipX} onClick={() => setSelectedModel('auto')} title="Clear model pick">✕</span>
+                {catalog?.labelFor(selectedModel) || selectedModel}{selectedModelDown ? ' (not answering, Auto answers)' : ''}
+                <button type="button" onClick={() => onPickModel('auto')} title="Back to Auto" aria-label="Back to Auto"
+                  style={{ background:'none', border:'none', padding:0, font:'inherit', color:'inherit', cursor:'pointer' }}>✕</button>
               </span>
             )}
           </div>
           <div style={{ ...s.toolRight, position:'relative' }}>
+            <button type="button" onClick={onOpenModels} style={s.pill} aria-haspopup="dialog"
+              title="See every model and choose one to chat with">
+              Models
+            </button>
             <button onClick={() => { if (compareMode) { setCompareMode(false); setComparePickerOpen(false) } else { setComparePickerOpen(o => !o) } }}
               style={{ ...s.pill, ...(compareMode ? s.pillCompare : {}) }}
               title={compareMode ? 'Turn off compare mode' : 'Pick models to compare side by side'}>
@@ -110,7 +135,21 @@ export default function ModelToolbar({
         </div>
       )}
 
+      {picture && (
+        <div style={s.fileChipsRow}>
+          <span style={s.fileChip}>
+            Picture: {picture.name.length > 24 ? picture.name.slice(0,22)+'…' : picture.name}{compareMode ? ' (not sent in compare mode)' : ''}
+            <span style={s.chipX} onClick={() => setPicture(null)} title="Remove picture">✕</span>
+          </span>
+        </div>
+      )}
+
       <form onSubmit={send} style={s.bar}>
+        <input ref={pictureRef} type="file" accept="image/*" onChange={pickPicture} style={{ display:'none' }} aria-label="Picture file" />
+        <button type="button" onClick={() => pictureRef.current?.click()} disabled={compareMode || loading}
+          title={compareMode ? 'Pictures do not work in compare mode' : 'Add a picture to this message'} style={s.micBtn}>
+          PIC
+        </button>
         {voice && (voice.voiceAvailable === true || voice.voiceAvailable === null) && (
           <button type="button"
             onClick={voice.recording ? voice.stopRecording : voice.startRecording}

@@ -1,5 +1,7 @@
 import s from '../../../lib/chatStyles.js'
 import { usePanelProps } from '../PanelPropsContext.js'
+import ActionNote from '../ActionNote'
+import AuthImage from '../AuthImage'
 
 export default function FilesPanel() {
   const p = usePanelProps()
@@ -39,7 +41,30 @@ export default function FilesPanel() {
         </button>
       </div>
 
+      <div style={s.urlRow}>
+        <input value={p.files.fileQuery} onChange={e => p.files.setFileQuery(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && p.files.searchFiles()}
+          placeholder="Search inside files" style={s.urlInput} />
+        <button onClick={p.files.searchFiles} disabled={p.files.fileSearching || !p.files.fileQuery.trim()} style={s.ingestBtn}>
+          {p.files.fileSearching ? '…' : 'Search'}
+        </button>
+        {p.files.fileHits && <button onClick={p.files.clearFileSearch} style={s.ingestBtn}>Clear</button>}
+      </div>
+
       <div style={s.fileList}>
+        <ActionNote note={p.files.fileNote} />
+        {p.files.fileHits && p.files.fileHits.length === 0 && <p style={s.emptyMem}>Nothing found in your files.</p>}
+        {p.files.fileHits && p.files.fileHits.map((h, i) => (
+          <div key={`${h.file_id}-${i}`} style={{ ...s.fileItem, cursor:'pointer' }} onClick={() => viewFile(h.file_id)} title="Open file">
+            <div style={{ flex:1, minWidth:0 }}>
+              <span style={s.fileName}>{h.filename}</span>
+              <div style={{ ...s.fileMeta, marginTop:2 }}>{(h.chunk || '').slice(0, 200)}</div>
+            </div>
+          </div>
+        ))}
+        {filesTab === 'library' && libFiles.length > 0 && attachedFiles.length === 0 && (
+          <p style={s.usageKey}>{activeConvId ? 'To ask about a file, attach it to this chat with +.' : 'To ask about a file, open a chat and attach it with +.'}</p>
+        )}
         {filesTab === 'library' && (
           libFiles.length === 0
             ? <p style={s.emptyMem}>No files yet.<br /><span style={{ fontSize:'0.75rem' }}>Upload files or ingest a URL above.</span></p>
@@ -50,8 +75,7 @@ export default function FilesPanel() {
                 return (
                   <div key={f.id} style={s.fileItem}>
                     {isImage && (
-                      <img src={`/api/files/${f.id}/download`} alt="" style={s.imgThumb}
-                        onError={e => { e.target.style.display = 'none' }} />
+                      <AuthImage token={p.token} src={`/api/files/${f.id}/download`} alt="" style={s.imgThumb} />
                     )}
                     <span style={{ ...s.statusBadge, background:sc.bg, color:sc.color }}>{f.status}</span>
                     <div style={{ flex:1, minWidth:0 }}>
@@ -91,8 +115,7 @@ export default function FilesPanel() {
                   return (
                     <div key={f.id} style={s.fileItem}>
                       {isImage && (
-                        <img src={`/api/files/${f.id}/download`} alt="" style={s.imgThumb}
-                          onError={e => { e.target.style.display = 'none' }} />
+                        <AuthImage token={p.token} src={`/api/files/${f.id}/download`} alt="" style={s.imgThumb} />
                       )}
                       <span style={{ ...s.statusBadge, background:sc.bg, color:sc.color }}>{f.status}</span>
                       <div style={{ flex:1, minWidth:0 }}>

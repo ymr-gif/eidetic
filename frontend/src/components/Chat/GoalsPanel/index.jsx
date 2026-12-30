@@ -1,5 +1,6 @@
 import s, { GRN, AMB, CYN, FG1, FG4, LINE, LINE2 } from '../../../lib/chatStyles.js'
 import { usePanelProps } from '../PanelPropsContext.js'
+import ActionNote from '../ActionNote'
 
 const STATUS_FILTERS = ['all', 'active', 'paused', 'completed']
 
@@ -22,6 +23,7 @@ export default function GoalsPanel() {
   const p = usePanelProps()
   const { goalsOpen, setGoalsOpen, goals, goalsLoading, statusFilter, changeFilter, formOpen, setFormOpen, editTarget, formTitle, setFormTitle, formDesc, setFormDesc, formStatus, setFormStatus, formSaving, loadGoals, saveGoal, deleteGoal, toggleStatus, linkConversation, openCreate, openEdit } = p.goals
   const { activeConvId } = p.conv
+  const { goalsNote } = p.goals
   const inputStyle = { ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize: '0.82rem', boxSizing: 'border-box' }
 
   return (
@@ -68,6 +70,7 @@ export default function GoalsPanel() {
                 <option value="completed">Completed</option>
               </select>
             </div>
+            <ActionNote note={goalsNote} />
           </div>
           <div style={{ padding: '0.75rem 1.25rem', borderTop: `1px solid ${LINE}`, display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', flexShrink: 0 }}>
             <button onClick={() => setFormOpen(false)} style={s.cancelBtn}>Cancel</button>
@@ -79,6 +82,7 @@ export default function GoalsPanel() {
       )}
 
       <div style={s.toolLogBody}>
+        <ActionNote note={goalsNote} />
         {goalsLoading && goals.length === 0 && <p style={s.emptyMem}>Loading…</p>}
         {!goalsLoading && goals.length === 0 && (
           <p style={s.emptyMem}>No goals{statusFilter !== 'all' ? ` with status "${statusFilter}"` : ''}.<br /><span style={{ fontSize: '0.75rem' }}>Use + New to add one.</span></p>

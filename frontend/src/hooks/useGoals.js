@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
+import { apiCall } from '../lib/api.js'
 
 export default function useGoals(token) {
   const [goalsOpen, setGoalsOpen]       = useState(false)
@@ -12,75 +13,76 @@ export default function useGoals(token) {
   const [formStatus, setFormStatus]     = useState('active')
   const [formSaving, setFormSaving]     = useState(false)
 
-  const authHeaders = { 'Authorization': `Bearer ${token}` }
+  const [goalsNote, setGoalsNote]       = useState(null)
+  const fail = res => setGoalsNote({ ok: false, text: res.error })
 
   const loadGoals = useCallback(async (status = 'all') => {
     setGoalsLoading(true)
-    try {
-      const qs = status !== 'all' ? `?status=${encodeURIComponent(status)}` : ''
-      const r = await fetch(`/api/goals${qs}`, { headers: authHeaders })
-      if (r.ok) setGoals(await r.json())
-    } catch { /* ignore */ } finally { setGoalsLoading(false) }
+    const qs = status !== 'all' ? `?status=${encodeURIComponent(status)}` : ''
+    const res = await apiCall(token, 'GET', `/api/goals${qs}`)
+    if (res.ok) setGoals(res.data || [])
+    else fail(res)
+    setGoalsLoading(false)
   }, [token])
 
   useEffect(() => { if (goalsOpen) loadGoals(statusFilter) }, [goalsOpen])
 
   async function saveGoal() {
     setFormSaving(true)
-    try {
-      const body = { title: formTitle, description: formDesc, status: formStatus }
-      const url    = editTarget ? `/api/goals/${editTarget.id}` : '/api/goals'
-      const method = editTarget ? 'PATCH' : 'POST'
-      const r = await fetch(url, { method, headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      if (r.ok) { await loadGoals(statusFilter); setFormOpen(false) }
-    } catch { /* ignore */ } finally { setFormSaving(false) }
+    setGoalsNote(null)
+    const body = { title: formTitle.trim(), description: formDesc, status: formStatus }
+    const res = editTarget
+      ? await apiCall(token, 'PATCH', `/api/goals/${editTarget.id}`, body)
+      : await apiCall(token, 'POST', '/api/goals', body)
+    if (res.ok) {
+      setGoalsNote({ ok: true, text: editTarget ? 'Goal updated' : 'Goal created' })
+      await loadGoals(statusFilter); setFormOpen(false)
+    } else fail(res)
+    setFormSaving(false)
   }
 
   async function deleteGoal(id) {
-    try {
-      await fetch(`/api/goals/${id}`, { method: 'DELETE', headers: authHeaders })
-      setGoals(prev => prev.filter(g => g.id !== id))
-    } catch { /* ignore */ }
+    if (!window.confirm('Delete this goal?')) return
+    const res = await apiCall(token, 'DELETE', `/api/goals/${id}`)
+    if (!res.ok) { fail(res); return }
+    setGoals(prev => prev.filter(g => g.id !== id))
+    setGoalsNote({ ok: true, text: 'Goal deleted' })
   }
 
   async function toggleStatus(goal) {
     const next = goal.status === 'active' ? 'paused' : 'active'
-    try {
-      const r = await fetch(`/api/goals/${goal.id}`, {
-        method: 'PATCH',
-        headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: next }),
-      })
-      if (r.ok) setGoals(prev => prev.map(g => g.id === goal.id ? { ...g, status: next } : g))
-    } catch { /* ignore */ }
+    const res = await apiCall(token, 'PATCH', `/api/goals/${goal.id}`, { status: next })
+    if (!res.ok) { fail(res); return }
+    setGoalsNote(null)
+    setGoals(prev => prev.map(g => g.id === goal.id ? { ...g, status: next } : g))
   }
 
   async function linkConversation(goalId, conversationId) {
-    try {
-      await fetch(`/api/goals/${goalId}/link/${encodeURIComponent(conversationId)}`, { method: 'POST', headers: authHeaders })
-      setGoals(prev => prev.map(g => g.id === goalId
-        ? { ...g, linked_conversation_ids: [...(g.linked_conversation_ids || []), conversationId] }
-        : g))
-    } catch { /* ignore */ }
+    const res = await apiCall(token, 'POST', `/api/goals/${goalId}/link/${encodeURIComponent(conversationId)}`)
+    if (!res.ok) { fail(res); return }
+    setGoalsNote({ ok: true, text: 'Chat linked to the goal' })
+    setGoals(prev => prev.map(g => g.id === goalId
+      ? { ...g, linked_conversation_ids: [...(g.linked_conversation_ids || []), conversationId] }
+      : g))
   }
 
   function openCreate() {
-    setEditTarget(null); setFormTitle(''); setFormDesc(''); setFormStatus('active')
+    setGoalsNote(null); setEditTarget(null); setFormTitle(''); setFormDesc(''); setFormStatus('active')
     setFormOpen(true)
   }
 
   function openEdit(goal) {
-    setEditTarget(goal); setFormTitle(goal.title); setFormDesc(goal.description || ''); setFormStatus(goal.status || 'active')
+    setGoalsNote(null); setEditTarget(goal); setFormTitle(goal.title); setFormDesc(goal.description || ''); setFormStatus(goal.status || 'active')
     setFormOpen(true)
   }
 
   function changeFilter(f) {
-    setStatusFilter(f); loadGoals(f)
+    setGoalsNote(null); setStatusFilter(f); loadGoals(f)
   }
 
   return {
     goalsOpen, setGoalsOpen,
-    goals, goalsLoading,
+    goals, goalsLoading, goalsNote,
     statusFilter, changeFilter,
     formOpen, setFormOpen,
     editTarget,

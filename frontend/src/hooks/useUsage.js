@@ -1,20 +1,29 @@
 import { useState, useCallback, useEffect } from 'react'
+import { apiCall } from '../lib/api.js'
 
 export default function useUsage(token) {
   const [usageOpen, setUsageOpen] = useState(false)
   const [usageData, setUsageData] = useState(null)
   const [usageLoading, setUsageLoading] = useState(false)
 
-  const authHeaders = { 'Authorization': `Bearer ${token}` }
+  const [usageNote, setUsageNote] = useState(null)
+  const [usageByChat, setUsageByChat] = useState(null)
 
   const loadUsage = useCallback(async () => {
     setUsageLoading(true)
-    try {
-      const r = await fetch('/api/usage', { headers: authHeaders })
-      if (r.ok) setUsageData(await r.json())
-    } catch { /* ignore */ }
-    finally { setUsageLoading(false) }
+    const res = await apiCall(token, 'GET', '/api/usage')
+    if (res.ok) setUsageData(res.data)
+    setUsageNote(res.ok ? null : { ok: false, text: res.error })
+    setUsageLoading(false)
   }, [token])
+
+  async function loadUsageByChat() {
+    setUsageLoading(true)
+    const res = await apiCall(token, 'GET', '/api/usage/history')
+    if (res.ok) setUsageByChat(res.data?.conversations || [])
+    setUsageNote(res.ok ? null : { ok: false, text: res.error })
+    setUsageLoading(false)
+  }
 
   useEffect(() => {
     if (!usageOpen) return
@@ -26,5 +35,7 @@ export default function useUsage(token) {
     usageData,
     usageLoading,
     loadUsage,
+    usageNote, setUsageNote,
+    usageByChat, setUsageByChat, loadUsageByChat,
   }
 }

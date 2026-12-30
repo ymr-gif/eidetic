@@ -63,13 +63,13 @@ export default function SettingsModal() {
           <input value={modelFilter} onChange={e => setModelFilter(e.target.value)}
             placeholder="Search models…" aria-label="Search models" style={s.sideSearchInput} />
           {modelFilter.trim() && (
-            <div style={{ maxHeight:'140px', overflowY:'auto', border:`1px solid #2a4160`, borderRadius:'3px', marginTop:'0.3rem' }}>
+            <div style={{ maxHeight:'140px', overflowY:'auto', border:`1px solid var(--field)`, borderRadius:'var(--r)', marginTop:'0.3rem' }}>
               {filteredCatalogModels.length === 0 && (
-                <div style={{ padding:'0.4rem 0.6rem', fontSize:'12px', color:FG4 }}>No matches</div>
+                <div style={{ padding:'0.4rem 0.6rem', fontSize:'14px', color:FG4 }}>No matches</div>
               )}
               {filteredCatalogModels.map(m => (
                 <div key={m.id} onClick={() => { setEditLockModel(m.role || m.id); setModelFilter('') }}
-                  style={{ padding:'0.4rem 0.6rem', fontSize:'13px', color: editLockModel === m.id ? AMBER : FG3, cursor:'pointer' }}>
+                  style={{ padding:'0.4rem 0.6rem', fontSize:'14px', color: editLockModel === m.id ? AMBER : FG3, cursor:'pointer' }}>
                   {m.label || m.id}
                 </div>
               ))}
@@ -84,7 +84,7 @@ export default function SettingsModal() {
         </div>
 
         {editLockModel && <div style={{ fontSize:'14px', color:FG4, marginTop:'0.4rem' }}>All messages in this conversation will use {(isRolePick ? catalog?.roleModels?.[editLockModel]?.label : catalog?.labelFor(editLockModel)) || editLockModel}.</div>}
-        {settingsError && <div style={{ fontSize:'13px', color:ALERT, marginTop:'0.5rem' }}>{settingsError}</div>}
+        {settingsError && <div style={{ fontSize:'14px', color:ALERT, marginTop:'0.5rem' }}>{settingsError}</div>}
 
         <div style={s.notifSection}>
           <div style={s.notifLabel}>Notifications</div>
@@ -102,13 +102,12 @@ export default function SettingsModal() {
                     onClick={() => togglePref(key)}
                     disabled={disabled}
                     style={{
-                      padding:'0.2rem 0.55rem', border:'1px solid', borderRadius:'3px',
-                      borderColor: val ? AMBER : (disabled ? '#1d2a3a' : '#2a4160'),
-                      background: val ? 'rgba(242,163,60,0.10)' : 'none',
-                      color: val ? AMBER : (disabled ? '#33465e' : '#8ba3bd'),
+                      padding:'0.2rem 0.55rem', border:'1px solid', borderRadius:'var(--r)',
+                      borderColor: val ? AMBER : (disabled ? 'var(--rule)' : 'var(--field)'),
+                      background: val ? 'color-mix(in srgb, var(--mark) 10%, transparent)' : 'none',
+                      color: val ? AMBER : (disabled ? 'var(--small)' : 'var(--quiet)'),
                       cursor: disabled ? 'default' : 'pointer',
-                      fontFamily:MONO, fontSize:'9px',
-                      letterSpacing:'0.08em', textTransform:'uppercase',
+                      fontFamily:MONO, fontSize:'14px',
                     }}>
                     {val ? 'ON' : 'OFF'}
                   </button>
@@ -116,9 +115,9 @@ export default function SettingsModal() {
               )
             })
           ) : (
-            <div style={{ fontFamily:'inherit', fontSize:'13px', color:ALERT }}>Failed to load preferences</div>
+            <div style={{ fontFamily:'inherit', fontSize:'14px', color:ALERT }}>Failed to load preferences</div>
           )}
-          {prefsError && <div role="status" style={{ fontSize:'13px', color:ALERT, marginTop:'0.4rem' }}>{prefsError}</div>}
+          {prefsError && <div role="status" style={{ fontSize:'14px', color:ALERT, marginTop:'0.4rem' }}>{prefsError}</div>}
         </div>
       </div>
       <div style={s.settingsFooter}>

@@ -64,7 +64,7 @@ export default function UsagePanel() {
           <button onClick={exportAll} disabled={exporting} style={{ ...s.actionBtn, width:'100%', justifyContent:'center', padding:'0.45rem' }}>
             {exporting ? 'Exporting…' : '⬇ Export All Data'}
           </button>
-          <div style={{ fontSize:'13px', color:FG5, marginTop:'0.4rem', textAlign:'center' }}>
+          <div style={{ fontSize:'14px', color:FG5, marginTop:'0.4rem', textAlign:'center' }}>
             ZIP: conversations · files · memory · graph
           </div>
         </div>

@@ -5,7 +5,7 @@ import useAction from '../../../hooks/useAction.js'
 import { usePanelProps } from '../PanelPropsContext.js'
 import ActionNote from '../ActionNote'
 
-const input = { ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize: '0.82rem', boxSizing: 'border-box' }
+const input = { ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize:'14px', boxSizing: 'border-box' }
 const section = { marginBottom: '1.25rem' }
 const buttons = { display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.5rem' }
 

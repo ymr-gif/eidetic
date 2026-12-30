@@ -52,7 +52,7 @@ export default function ComparePicker({ catalog, compareModels, setCompareModels
       {/* Invisible full-screen click-catcher — same outside-close mechanism as CommandPalette's
           paletteOverlay, just transparent since this is a small anchored popover, not a modal. */}
       <div style={{ position:'fixed', inset:0, zIndex:14 }} onClick={onClose} />
-      <div onClick={e => e.stopPropagation()} style={{ position:'absolute', bottom:'calc(100% + 6px)', right:0, width:'280px', maxHeight:'320px', display:'flex', flexDirection:'column', background:INSET, border:`1px solid ${LINE2}`, borderRadius:'6px', boxShadow:'0 8px 28px rgba(0,0,0,0.45)', zIndex:15 }}>
+      <div onClick={e => e.stopPropagation()} style={{ position:'absolute', bottom:'calc(100% + 6px)', right:0, width:'280px', maxHeight:'320px', display:'flex', flexDirection:'column', background:INSET, border:`1px solid ${LINE2}`, borderRadius:'6px', boxShadow:'0 8px 28px var(--veil)', zIndex:15 }}>
         <div style={{ padding:'0.5rem 0.6rem', borderBottom:`1px solid ${LINE}` }}>
           <input value={filter} onChange={e => setFilter(e.target.value)} autoFocus
             placeholder="Search models to compare…" style={s.sideSearchInput} />
@@ -63,19 +63,19 @@ export default function ComparePicker({ catalog, compareModels, setCompareModels
             const disabled = !checked && picked.length >= MAX_COMPARE
             return (
               <div key={m.id} onClick={() => !disabled && toggle(m.id)}
-                style={{ display:'flex', alignItems:'center', gap:'0.5rem', padding:'0.35rem 0.5rem', borderRadius:'3px', cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.4 : 1, fontSize:'12.5px', color: checked ? AMBER : FG3 }}>
+                style={{ display:'flex', alignItems:'center', gap:'0.5rem', padding:'0.35rem 0.5rem', borderRadius:'var(--r)', cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.4 : 1, fontSize:'14px', color: checked ? AMBER : FG3 }}>
                 <span style={{ width:'12px', height:'12px', flexShrink:0, borderRadius:'2px', border:`1px solid ${checked ? AMBER : LINE2}`, background: checked ? AMBER : 'transparent' }} />
                 <span style={{ flex:1, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{m.label || m.id}</span>
                 {/* roleModelList rows are de-duplicated by id, so a shared id (llama+coder) is
                     ONE row — tag it with every role that owns the id, not just the first. */}
-                {m.roles?.length > 0 && <span style={{ fontFamily:MONO, fontSize:'8px', color:FG4, textTransform:'uppercase' }}>{m.roles.join('/')}</span>}
+                {m.roles?.length > 0 && <span style={{ fontFamily:MONO, fontSize:'14px', color:FG4 }}>{m.roles.join('/')}</span>}
               </div>
             )
           })}
-          {options.length === 0 && <div style={{ padding:'0.5rem', fontSize:'12px', color:FG4 }}>No matches</div>}
+          {options.length === 0 && <div style={{ padding:'0.5rem', fontSize:'14px', color:FG4 }}>No matches</div>}
         </div>
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'0.45rem 0.6rem', borderTop:`1px solid ${LINE}` }}>
-          <span style={{ fontFamily:MONO, fontSize:'9px', color:FG4 }}>{picked.length}/{MAX_COMPARE}</span>
+          <span style={{ fontFamily:MONO, fontSize:'14px', color:FG4 }}>{picked.length}/{MAX_COMPARE}</span>
           <div style={{ display:'flex', gap:'0.4rem' }}>
             <button onClick={onClose} style={s.cancelBtn}>Cancel</button>
             <button onClick={confirm} disabled={picked.length < 2} style={{ ...s.saveBtn, opacity: picked.length < 2 ? 0.5 : 1 }}>Compare</button>

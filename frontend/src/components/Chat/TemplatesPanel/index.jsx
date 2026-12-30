@@ -5,7 +5,7 @@ import useAction from '../../../hooks/useAction.js'
 import { usePanelProps } from '../PanelPropsContext.js'
 import ActionNote from '../ActionNote'
 
-const input = { ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize: '0.82rem', boxSizing: 'border-box' }
+const input = { ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize:'14px', boxSizing: 'border-box' }
 
 // Unseen characters and long gaps could hide instructions, so spell them out.
 const showHidden = text => (text || '').replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\u034F\u115F\u1160\u3164\uFFA0\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu,
@@ -68,7 +68,7 @@ export default function TemplatesPanel({ userRole }) {
       </div>
 
       {form && (
-        <div style={{ position: 'absolute', inset: 0, background: '#0d131d', zIndex: 2, display: 'flex', flexDirection: 'column' }}>
+        <div style={{ position: 'absolute', inset: 0, background: 'var(--panel-2)', zIndex: 2, display: 'flex', flexDirection: 'column' }}>
           <div style={s.toolLogHdr}>
             <span style={s.toolLogTitle}>{form.id ? 'Edit template' : 'New template'}</span>
             <button onClick={() => setForm(null)} style={s.closeBtn}>✕</button>
@@ -107,8 +107,8 @@ export default function TemplatesPanel({ userRole }) {
         {rows?.map(t => (
           <div key={t.id} style={{ ...s.toolLogRow, marginBottom: '8px' }}>
             <div style={{ color: FG1, fontSize: '15px', fontWeight: 700 }}>{t.name}</div>
-            <div style={{ color: FG4, fontSize: '13px' }}>{t.is_owner ? 'Yours' : 'From another user'}{t.is_shared ? ' · shared' : ''}</div>
-            {t.description && <div style={{ color: FG4, fontSize: '13px' }}>{t.description}</div>}
+            <div style={{ color: FG4, fontSize:'14px' }}>{t.is_owner ? 'Yours' : 'From another user'}{t.is_shared ? ' · shared' : ''}</div>
+            {t.description && <div style={{ color: FG4, fontSize:'14px' }}>{t.description}</div>}
             <div style={{ display: 'flex', gap: '0.3rem', marginTop: '0.4rem' }}>
               <button onClick={() => use(t)} disabled={!conv.activeConvId || !!busy} style={s.actionBtn}>Use in this chat</button>
               <div style={{ flex: 1 }} />
@@ -118,7 +118,7 @@ export default function TemplatesPanel({ userRole }) {
             {review?.id === t.id && (
               <div style={{ marginTop: '0.5rem' }}>
                 <div style={s.usageKey}>Written by another user (account {review.user_id}). It will guide every answer in this chat. Read all {review.content.length} characters first:</div>
-                <pre style={{ color: FG1, fontSize: '13px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '240px', overflowY: 'auto', border: `1px solid ${LINE}`, padding: '0.5rem' }}>{showHidden(review.content)}</pre>
+                <pre style={{ color: FG1, fontSize:'14px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '240px', overflowY: 'auto', border: `1px solid ${LINE}`, padding: '0.5rem' }}>{showHidden(review.content)}</pre>
                 <div style={{ display: 'flex', gap: '0.3rem' }}>
                   <button onClick={() => apply(review)} disabled={!conv.activeConvId || !!busy} style={s.actionBtn}>Use these instructions</button>
                   <button onClick={() => setReview(null)} style={s.cancelBtn}>Cancel</button>

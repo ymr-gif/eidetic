@@ -61,7 +61,7 @@ export default function EnvPanel() {
             {edit?.key === k && (
               <div style={{ marginTop: '0.4rem' }}>
                 <input value={edit.value} onChange={e => setEdit({ ...edit, value: e.target.value })} placeholder="New value" autoComplete="off"
-                  style={{ ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize: '0.82rem', boxSizing: 'border-box' }} />
+                  style={{ ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize:'14px', boxSizing: 'border-box' }} />
                 <div style={s.editBtns}>
                   <button onClick={save} disabled={!!busy} style={s.saveBtn}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
                   <button onClick={() => setEdit(null)} style={s.cancelBtn}>Cancel</button>

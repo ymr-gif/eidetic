@@ -32,7 +32,7 @@ export default function ToolLogPanel() {
         <ActionNote note={toolLogNote} />
         {toolLogsLoading && <p style={s.emptyMem}>Loading…</p>}
         {!toolLogsLoading && toolLogs.length === 0 && (
-          <p style={s.emptyMem}>No tool calls yet.<br /><span style={{ fontSize:'0.75rem' }}>Attach files and ask the AI to read or edit them.</span></p>
+          <p style={s.emptyMem}>No tool calls yet.<br /><span style={{ fontSize:'14px' }}>Attach files and ask the AI to read or edit them.</span></p>
         )}
         {!toolLogsLoading && toolLogs.map(log => (
           <div key={log.id} style={s.toolLogRow}>

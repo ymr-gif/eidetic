@@ -167,7 +167,7 @@ export default function CatalogRow({ row, onSave, onVerify, saving }) {
           <input value={extras} onChange={e => setExtras(e.target.value)} onBlur={commitExtras} placeholder="{}" style={{ ...s.numInput, width:'130px', minWidth:0 }} />
         </div>
       </div>
-      {err && <div style={{ fontSize:'11px', color:ALERT, marginTop:'0.3rem' }}>{err}</div>}
+      {err && <div style={{ fontSize:'14px', color:ALERT, marginTop:'0.3rem' }}>{err}</div>}
     </div>
   )
 }

@@ -80,14 +80,14 @@ export default function UsersPanel() {
       </div>
       <div style={s.toolLogBody}>
         <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Find a user"
-          style={{ ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize: '0.82rem', boxSizing: 'border-box', marginBottom: '0.5rem' }} />
+          style={{ ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize:'14px', boxSizing: 'border-box', marginBottom: '0.5rem' }} />
         <ActionNote note={note} />
         {rows === null && !note && <p style={s.emptyMem}>Loading…</p>}
         {rows && shown.length === 0 && <p style={s.emptyMem}>No users found.</p>}
         {shown.map(u => (
           <div key={u.id} style={{ ...s.toolLogRow, marginBottom: '8px' }}>
             <div style={{ color: FG1, fontSize: '15px', fontWeight: 700, wordBreak: 'break-all' }}>{u.username} <span style={{ color: FG4, fontWeight: 400 }}>#{u.id} · {u.role} · {u.is_active ? 'on' : 'off'}</span></div>
-            <div style={{ color: FG4, fontSize: '13px' }}>
+            <div style={{ color: FG4, fontSize:'14px' }}>
               {u.message_count} msg · {(u.total_tokens || 0).toLocaleString()} tok · ${(u.cost_usd || 0).toFixed(4)}
               {u.cost_limit_usd != null ? ` · limit $${u.cost_limit_usd} per ${u.cost_window_days} days` : ' · no limit'}
             </div>

@@ -159,7 +159,7 @@ export default function ModelToolbar({
           </button>
         )}
         <input value={input} onChange={e => setInput(e.target.value)} placeholder={compareMode ? 'Compare prompt across all models…' : 'Ask anything…'} disabled={loading} style={s.input} />
-        <button type="submit" disabled={loading || !input.trim()} style={{ ...s.send, ...(compareMode ? { background:'rgba(85,214,124,0.10)', color:NOMINAL, border:`1px solid ${NOMINAL}` } : {}) }}>
+        <button type="submit" disabled={loading || !input.trim()} style={{ ...s.send, ...(compareMode ? { background:'color-mix(in srgb, var(--quiet) 10%, transparent)', color:NOMINAL, border:`1px solid ${NOMINAL}` } : {}) }}>
           {loading ? '…' : compareMode ? '⊞' : 'Transmit'}
         </button>
       </form>

@@ -9,7 +9,7 @@ export default function IntegrationsPanel() {
     connectedTypes, CONNECTOR_LABELS, CONNECTOR_TYPES, ENABLED_CONNECTOR_TYPES,
     deleteSource, syncSource, startOAuth, statusLabel, loadSources, okMsg, patchSource } = p.integ
   const [edit, setEdit] = useState(null) // { id, name, resource }
-  const editInput = { ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize: '0.82rem', boxSizing: 'border-box', marginTop: '0.4rem' }
+  const editInput = { ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize:'14px', boxSizing: 'border-box', marginTop: '0.4rem' }
 
   async function saveEdit() {
     const ok = await patchSource(edit.id, { display_name: edit.name, resource_id: edit.resource }, 'Source updated')
@@ -22,9 +22,7 @@ export default function IntegrationsPanel() {
 
   const sectionLabel = {
     fontFamily: DISP,
-    fontSize: '9px',
-    letterSpacing: '0.1em',
-    textTransform: 'uppercase',
+    fontSize:'14px',
     color: FG4,
     marginBottom: '0.6rem',
     marginTop: '0.5rem',
@@ -49,7 +47,7 @@ export default function IntegrationsPanel() {
 
       <div style={s.toolLogBody}>
         {errorMsg && (
-          <div style={{ color: RED, fontSize: '14px', fontFamily: TERM, marginBottom: '0.75rem', padding: '0.4rem 0.5rem', border: `1px solid ${RED}`, background: 'rgba(229,83,75,0.08)' }}>
+          <div style={{ color: RED, fontSize: '14px', fontFamily: TERM, marginBottom: '0.75rem', padding: '0.4rem 0.5rem', border: `1px solid ${RED}`, background: 'color-mix(in srgb, var(--bad) 8%, transparent)' }}>
             {errorMsg}
           </div>
         )}
@@ -57,7 +55,7 @@ export default function IntegrationsPanel() {
         <ActionNote note={okMsg ? { ok: true, text: okMsg } : null} />
 
         {popupBlocked && (
-          <div style={{ color: AMB, fontSize: '14px', fontFamily: TERM, marginBottom: '0.75rem', padding: '0.4rem 0.5rem', border: `1px solid ${AMB}`, background: 'rgba(242,163,60,0.08)' }}>
+          <div style={{ color: AMB, fontSize: '14px', fontFamily: TERM, marginBottom: '0.75rem', padding: '0.4rem 0.5rem', border: `1px solid ${AMB}`, background: 'color-mix(in srgb, var(--mark) 8%, transparent)' }}>
             Popup blocked. Please allow popups for this site and try again.
           </div>
         )}
@@ -75,10 +73,10 @@ export default function IntegrationsPanel() {
                 <div key={src.id} style={{ ...s.toolLogRow, marginBottom: '8px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                     <span style={{ fontSize: '1rem' }}>{connectorIcon[src.connector_type] || '🔌'}</span>
-                    <span style={{ flex: 1, fontSize: '17px', color: '#ffffff', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <span style={{ flex: 1, fontSize: '17px', color: 'var(--panel)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {CONNECTOR_LABELS[src.connector_type] || src.connector_type}
                     </span>
-                    <span style={{ ...s.statusBadge, color: st.color, borderColor: st.color, fontSize: '8px' }}>{st.text}</span>
+                    <span style={{ ...s.statusBadge, color: st.color, borderColor: st.color, fontSize:'14px' }}>{st.text}</span>
                   </div>
                   {src.display_name && (
                     <div style={{ fontSize: '14px', color: FG4, marginTop: '2px' }}>{src.display_name}</div>
@@ -87,32 +85,32 @@ export default function IntegrationsPanel() {
                     <div style={{ fontSize: '14px', color: FG4, marginTop: '2px' }}>{src.resource_id}</div>
                   )}
                   {src.last_sync_at && (
-                    <div style={{ fontSize: '13px', color: FG4, marginTop: '2px', fontFamily: TERM }}>
+                    <div style={{ fontSize:'14px', color: FG4, marginTop: '2px', fontFamily: TERM }}>
                       Synced {p.fmtDate(src.last_sync_at)}
                     </div>
                   )}
                   {!src.last_sync_at && (
-                    <div style={{ fontSize: '13px', color: FG4, marginTop: '2px', fontFamily: TERM }}>
+                    <div style={{ fontSize:'14px', color: FG4, marginTop: '2px', fontFamily: TERM }}>
                       Never synced
                     </div>
                   )}
                   {src.error && (
-                    <div style={{ fontSize: '13px', color: RED, marginTop: '2px', wordBreak: 'break-word' }}>{src.error}</div>
+                    <div style={{ fontSize:'14px', color: RED, marginTop: '2px', wordBreak: 'break-word' }}>{src.error}</div>
                   )}
                   <div style={{ display: 'flex', gap: '0.3rem', marginTop: '0.4rem', alignItems: 'center' }}>
                     <button onClick={() => syncSource(src.id)} disabled={syncing.has(src.id)}
-                      style={{ ...s.attachBtn, fontSize: '0.68rem', color: GRN, borderColor: 'rgba(85,214,124,0.40)' }}>
+                      style={{ ...s.attachBtn, fontSize:'14px', color: GRN, borderColor: 'color-mix(in srgb, var(--quiet) 40%, transparent)' }}>
                       {syncing.has(src.id) ? '…' : '⟳ Sync'}
                     </button>
                     {(src.status === 'active' || src.status === 'paused') && (
-                      <button style={{ ...s.attachBtn, fontSize: '0.68rem' }}
+                      <button style={{ ...s.attachBtn, fontSize:'14px' }}
                         onClick={() => src.status === 'paused'
                           ? patchSource(src.id, { status: 'active' }, 'Source resumed')
                           : patchSource(src.id, { status: 'paused' }, 'Source paused')}>
                         {src.status === 'paused' ? 'Resume' : 'Pause'}
                       </button>
                     )}
-                    <button style={{ ...s.attachBtn, fontSize: '0.68rem' }}
+                    <button style={{ ...s.attachBtn, fontSize:'14px' }}
                       onClick={() => setEdit(edit?.id === src.id ? null : { id: src.id, name: src.display_name || '', resource: src.resource_id || '' })}>
                       Edit
                     </button>
@@ -139,7 +137,7 @@ export default function IntegrationsPanel() {
         {!loading && sources.length === 0 && (
           <p style={s.emptyMem}>
             No integrations connected yet.
-            <br /><span style={{ fontSize: '0.75rem' }}>Connect a service below.</span>
+            <br /><span style={{ fontSize:'14px' }}>Connect a service below.</span>
           </p>
         )}
 
@@ -155,7 +153,7 @@ export default function IntegrationsPanel() {
                   <span style={{ ...s.statusBadge, color: GRN, borderColor: GRN }}>Connected ✓</span>
                 ) : (
                   <button onClick={() => startOAuth(type)}
-                    style={{ ...s.attachBtn, fontSize: '0.68rem', color: CYN, borderColor: `rgba(79,156,240,0.40)` }}>
+                    style={{ ...s.attachBtn, fontSize:'14px', color: CYN, borderColor: `color-mix(in srgb, var(--quiet) 40%, transparent)` }}>
                     + Connect
                   </button>
                 )}

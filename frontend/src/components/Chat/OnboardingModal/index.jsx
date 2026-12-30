@@ -14,7 +14,7 @@ export default function OnboardingModal() {
   const steps = [0, 1, 2]
 
   return (
-    <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.82)', zIndex:LAYERS.onboarding, display:'flex', alignItems:'center', justifyContent:'center' }}>
+    <div style={{ position:'fixed', inset:0, background:'var(--veil)', zIndex:LAYERS.onboarding, display:'flex', alignItems:'center', justifyContent:'center' }}>
       <div style={{ ...s.settingsModal, zIndex:LAYERS.onboarding }}>
         <div style={s.settingsHeader}>
           <span style={s.settingsTitle}>Get Started</span>
@@ -47,7 +47,7 @@ export default function OnboardingModal() {
                 value={email}
                 onChange={e => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                style={{ width:'100%', padding:'0.55rem 0.7rem', borderRadius:0, border:`1px solid ${LINE2}`, background:'#000', color:'#fff', fontFamily:TERM, fontSize:'18px', outline:'none', boxSizing:'border-box' }}
+                style={{ width:'100%', padding:'0.55rem 0.7rem', borderRadius:0, border:`1px solid ${LINE2}`, background:'var(--bg)', color:'var(--panel)', fontFamily:TERM, fontSize:'18px', outline:'none', boxSizing:'border-box' }}
               />
               {emailError && (
                 <div style={{ fontFamily:TERM, fontSize:'15px', color:RED, marginTop:'0.4rem' }}>{emailError}</div>
@@ -74,7 +74,7 @@ export default function OnboardingModal() {
                         display:'flex', alignItems:'center', gap:'0.6rem',
                         padding:'0.55rem 0.7rem',
                         border:`1px solid ${connected ? GRN : LINE2}`,
-                        background: connected ? 'rgba(85,214,124,0.06)' : INSET,
+                        background: connected ? 'color-mix(in srgb, var(--quiet) 6%, transparent)' : INSET,
                         color: connected ? GRN : FG3,
                         cursor: connected ? 'default' : 'pointer',
                         fontFamily:TERM, fontSize:'17px', textAlign:'left',
@@ -110,7 +110,7 @@ export default function OnboardingModal() {
 
           <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
             <button onClick={skipOnboarding}
-              style={{ background:'none', border:'none', color:FG4, cursor:'pointer', fontFamily:DISP, fontSize:'9px', letterSpacing:'0.08em', textTransform:'uppercase', padding:0 }}>
+              style={{ background:'none', border:'none', color:FG4, cursor:'pointer', fontFamily:DISP, fontSize:'14px', padding:0 }}>
               Skip onboarding
             </button>
 

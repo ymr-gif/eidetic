@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { errorText } from '../../lib/api.js'
+import { calendarArgs } from './MessageList/Cards.jsx'
 
 export default function useChatActions({ token, conv, mem, settings, catalog, modelParams, showToast, onSignedOut }) {
   const [me, setMe] = useState(null)
@@ -53,7 +54,7 @@ export default function useChatActions({ token, conv, mem, settings, catalog, mo
 
   async function handleAcceptCalendarWrite(cal) {
     try {
-      const r = await fetch('/api/integrations/calendar/execute', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ op: cal.op, args: cal.args }) })
+      const r = await fetch('/api/integrations/calendar/execute', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ op: cal.op, args: calendarArgs(cal) }) })
       if (!r.ok) { showToast(errorText(r.status, await r.json().catch(() => null))); return }
       const data = await r.json()
       setPendingCalendarWrite(null)

@@ -1,21 +1,25 @@
 import asyncio
 import logging
 import uuid
+from collections import Counter
 from datetime import timedelta
 
 from arq.connections import RedisSettings
-from arq.worker import Retry
+from arq.worker import Retry, func as arq_func
 from sqlalchemy import func, select
 
 import httpx
 
+import config
 import llm.client as llm_client
 from config import REDIS_URL, REQUEST_TIMEOUT
 from core.db import AsyncSessionLocal
 from llm.catalog import cache as catalog_cache
 from models import Conversation, ExternalSource, File, FileChunk, Message, MessageEmbedding, UserInsight, UserMemory, WebhookEvent
 from observability.prom_metrics import ARQ_JOB_FAILED
-from services.processor import _process
+from services import extract
+from services.event_text import event_line
+from services.processor import _process, is_document
 
 logger = logging.getLogger("arq_worker")
 
@@ -23,21 +27,63 @@ _RETRY_DELAYS = [5, 30, 120]
 _MAX_TRIES    = 4
 
 
-async def process_file_job(ctx, file_id: str, storage_path: str, mime_type: str) -> None:
-    attempt = ctx.get("job_try", 1)
+# Turns for uploads, so one person's files can't fill the worker. A file out of turn is
+# requeued and holds nothing while it waits.
+_FILES_PER_PERSON = 3     # of them one Word, Excel or PDF file
+_NOT_YET_S        = 3     # a little longer every time
+_NOT_YET_MAX_S    = 30
+_FILE_S           = 900   # reading and embedding together
+_files_now: Counter[int] = Counter()
+_documents_now: set[int] = set()
+_pictures_now: set[int] = set()  # whose picture the reader has; one at a time for Files
+
+
+async def process_file_job(ctx, file_id: str, storage_path: str, mime_type: str,
+                           failed: int = 0, waited: int = 0) -> None:
+    attempt = failed + ctx.get("job_try", 1)
+    fid     = uuid.UUID(file_id)
     async with AsyncSessionLocal() as db:
-        try:
-            await _process(db, uuid.UUID(file_id), storage_path, mime_type)
-        except Exception:
-            logger.exception("[arq] failed file_id=%s attempt=%d", file_id, attempt)
-            if attempt <= len(_RETRY_DELAYS):
-                raise Retry(defer=timedelta(seconds=_RETRY_DELAYS[attempt - 1]))
-            ARQ_JOB_FAILED.labels(job_type="process_file").inc()
-            logger.error("[arq] process_file permanently failed file_id=%s", file_id)
-            row = await db.get(File, uuid.UUID(file_id))
+        user_id = await db.scalar(select(File.user_id).where(File.id == fid))
+    if user_id is None:
+        return
+
+    document = is_document(storage_path, mime_type)
+    picture  = bool(config.PICTURE_READER_URL) and (mime_type or "").lower().startswith("image/")
+    if (_files_now[user_id] >= _FILES_PER_PERSON
+            or document and (user_id in _documents_now or extract.running.locked())
+            or picture and _pictures_now):
+        await ctx["redis"].enqueue_job("process_file_job", file_id, storage_path, mime_type,
+                                       attempt - 1, waited + 1,
+                                       _defer_by=min(_NOT_YET_S * (waited + 1), _NOT_YET_MAX_S))
+        return
+
+    _files_now[user_id] += 1
+    if document:
+        _documents_now.add(user_id)
+    if picture:
+        _pictures_now.add(user_id)
+    try:
+        async with asyncio.timeout(_FILE_S) as limit, AsyncSessionLocal() as db:
+            await _process(db, fid, storage_path, mime_type)
+    except Exception:
+        logger.exception("[arq] failed file_id=%s attempt=%d", file_id, attempt)
+        if attempt <= len(_RETRY_DELAYS) and not limit.expired():
+            raise Retry(defer=timedelta(seconds=_RETRY_DELAYS[attempt - 1]))
+        ARQ_JOB_FAILED.labels(job_type="process_file").inc()
+        logger.error("[arq] process_file permanently failed file_id=%s", file_id)
+        async with AsyncSessionLocal() as db:  # the other one may be broken
+            row = await db.get(File, fid)
             if row:
                 row.upload_status = "error"
                 await db.commit()
+    finally:
+        if document:
+            _documents_now.discard(user_id)
+        if picture:
+            _pictures_now.discard(user_id)
+        _files_now[user_id] -= 1
+        if not _files_now[user_id]:
+            del _files_now[user_id]
 
 
 async def generate_insight_job(ctx, user_id: int, *, hint: str | None = None) -> None:
@@ -79,16 +125,13 @@ async def generate_insight_job(ctx, user_id: int, *, hint: str | None = None) ->
             await db.commit()
             logger.info("[arq] insight generated user=%s", user_id)
 
-            from core.arq_pool import get_arq_pool
-            pool = get_arq_pool()
-            if pool:
-                await pool.enqueue_job(
-                    "send_insight_notification_job",
-                    user_id,
-                    subject="New AI Insight",
-                    body=insight[:200],
-                    url=None,
-                )
+            await ctx["redis"].enqueue_job(
+                "send_insight_notification_job",
+                user_id,
+                subject="New AI Insight",
+                body=insight[:200],
+                url=None,
+            )
     except Exception:
         if ctx.get("job_try", 1) >= _MAX_TRIES:
             ARQ_JOB_FAILED.labels(job_type="generate_insight").inc()
@@ -157,6 +200,23 @@ async def extract_preferences_job(ctx, user_id: int) -> None:
             ARQ_JOB_FAILED.labels(job_type="extract_preferences").inc()
 
 
+async def _may_spend(user_id: int, db) -> bool:
+    """False once the account is over its spending limit or switched off."""
+    from fastapi import HTTPException
+
+    from api.chat.helpers import _check_cost_cap
+    from models import User
+
+    user = await db.get(User, user_id)
+    if user is None or not user.is_active:
+        return False
+    try:
+        await _check_cost_cap(user, db)
+    except HTTPException:
+        return False
+    return True
+
+
 async def process_webhook_job(ctx, *, event_id: str) -> None:
     from datetime import datetime
     from llm.agency import generate_user_insight
@@ -174,18 +234,13 @@ async def process_webhook_job(ctx, *, event_id: str) -> None:
             event_type = row.event_type
             payload = row.payload
 
-            if event_type == "file.uploaded":
-                hint = f"New file uploaded: {payload.get('filename', 'unknown')}"
-            elif event_type == "reminder":
-                hint = f"Reminder triggered: {payload.get('message', '')}"
-            elif event_type == "external.data":
-                hint = f"External data received: {payload.get('source', 'unknown')} — {str(payload)[:200]}"
-            else:
-                hint = f"Event received: {event_type}"
+            hint = event_line(event_type, payload)
 
-            insight = await generate_user_insight(user_id, "", "", hint=hint)
-            if insight:
-                db.add(UserInsight(user_id=user_id, content=insight))
+            # The event itself always stays readable. The model only adds to it.
+            insight = None
+            if await _may_spend(user_id, db):
+                insight = await generate_user_insight(user_id, "", "", hint=hint)
+            db.add(UserInsight(user_id=user_id, content=f"{hint}\n{insight}" if insight else hint))
 
             row.status = "processed"
             row.processed_at = datetime.utcnow()
@@ -210,12 +265,12 @@ async def update_behavior_profile_job(ctx, user_id: int, query_type: str, messag
             await update_behavior_profile(user_id, query_type, message, tool_names, model_used, db)
 
             # Read fresh profile to detect recurring patterns
-            from core.arq_pool import get_arq_pool
             from models import UserBehaviorProfile
             bp_row = await db.get(UserBehaviorProfile, user_id)
-            if bp_row:
-                patterns = detect_recurring_patterns(bp_row.profile)
-                for topic in patterns:
+            # This runs after every reply: at most one such insight a day, and each topic once a week.
+            redis, today = ctx["redis"], f"insight:topic:{user_id}"
+            if bp_row and not await redis.exists(today):
+                for topic in detect_recurring_patterns(bp_row.profile):
                     existed = await db.scalar(
                         select(func.count()).where(
                             UserInsight.user_id == user_id,
@@ -223,15 +278,15 @@ async def update_behavior_profile_job(ctx, user_id: int, query_type: str, messag
                             UserInsight.created_at >= func.now() - timedelta(days=7),
                         )
                     )
-                    if existed:
+                    if existed or not await redis.set(f"{today}:{topic}", "1", nx=True, ex=7 * 86400):
                         continue
-                    pool = get_arq_pool()
-                    if pool:
-                        await pool.enqueue_job(
-                            "generate_insight_job",
-                            user_id,
-                            hint=f"User frequently asks about: {topic}. Suggest creating a summary document.",
-                        )
+                    await redis.set(today, "1", ex=86400)
+                    await redis.enqueue_job(
+                        "generate_insight_job",
+                        user_id,
+                        hint=f"User frequently asks about: {topic}. Suggest creating a summary document.",
+                    )
+                    break
 
             logger.debug("[arq] behavior_profile updated user_id=%s", user_id)
     except Exception:
@@ -370,7 +425,9 @@ async def shutdown(ctx):
 
 
 class WorkerSettings:
-    functions = [process_file_job, generate_insight_job, re_embed_batch_job, compact_memory_job, extract_preferences_job, update_behavior_profile_job, process_webhook_job, sync_external_source_job, send_insight_notification_job, send_scheduled_completion_job, scan_model_catalog_job]
+    functions = [arq_func(process_file_job, timeout=_FILE_S + 60, keep_result=0), generate_insight_job, re_embed_batch_job, compact_memory_job, extract_preferences_job, update_behavior_profile_job, process_webhook_job, sync_external_source_job, send_insight_notification_job, send_scheduled_completion_job,
+                 # one try: the schedule asks again by itself
+                 arq_func(scan_model_catalog_job, timeout=3600, keep_result=0, max_tries=1)]
     on_startup = startup
     on_job_start = before_job
     on_shutdown = shutdown

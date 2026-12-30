@@ -1,4 +1,3 @@
-import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from auth.security import get_current_user
 from core.db import get_db
 from llm.embeddings import embed
+from llm.retriever import files_by_words
 from models import Conversation, File as FileModel, FileChunk, Message, User, UserMemory
 
 router = APIRouter(prefix="/search", tags=["search"])
@@ -19,45 +19,32 @@ SCOPES = frozenset({"all", "files", "conversations", "memory", "graph"})
 async def _search_files(
     db: AsyncSession,
     user_id: int,
-    query_embedding: list[float],
+    query_embedding: list[float] | None,
     query_text: str,
     top_k: int = 5,
 ) -> list[dict]:
     try:
-        file_ids_q = select(FileModel.id).where(
-            FileModel.user_id == user_id,
-            FileModel.upload_status == "ready",
-        )
-        file_ids = list((await db.execute(file_ids_q)).scalars().all())
-        if not file_ids:
+        rows  = await db.execute(select(FileModel.id, FileModel.filename, FileModel.media_type).where(
+            FileModel.user_id == user_id, FileModel.upload_status == "ready"))
+        files = {r.id: r for r in rows.all()}
+        if not files:
             return []
 
-        vec_result = await db.execute(
-            select(
-                FileChunk.id,
-                FileChunk.content,
-                FileModel.id.label("file_id"),
-                FileModel.filename,
-                FileModel.media_type,
-                (1.0 - FileChunk.embedding.cosine_distance(query_embedding)).label("sim"),
-            )
-            .join(FileModel, FileChunk.file_id == FileModel.id)
-            .where(FileChunk.file_id.in_(file_ids))
-            .where(FileChunk.embedding.isnot(None))
-            .order_by(FileChunk.embedding.cosine_distance(query_embedding))
-            .limit(top_k),
-        )
-        return [
-            {
-                "source": "files",
-                "score": round(float(row.sim), 4),
-                "title": row.filename,
-                "snippet": row.content[:300],
-                "id": str(row.file_id),
-                "media_type": row.media_type,
-            }
-            for row in vec_result.all()
-        ]
+        def hit(fid, content, score) -> dict:
+            return {"source": "files", "score": round(float(score), 4), "title": files[fid].filename,
+                    "snippet": content[:300], "id": str(fid), "media_type": files[fid].media_type}
+
+        found = []
+        if query_embedding:
+            sim = FileChunk.embedding.cosine_distance(query_embedding)
+            rows = await db.execute(
+                select(FileChunk.file_id, FileChunk.content, (1.0 - sim).label("sim"))
+                .where(FileChunk.file_id.in_(files), FileChunk.embedding.isnot(None))
+                .order_by(sim).limit(top_k))
+            found = [hit(r.file_id, r.content, r.sim) for r in rows.all()]
+        # By words: everything when the search model is down, else the pieces it hasn't read yet
+        worded = await files_by_words(db, list(files), query_text, top_k, only_unread=bool(query_embedding))
+        return found + [hit(fid, content, rank) for _, fid, content, rank in worded]
     except Exception as e:
         logger.warning("_search_files failed: %s", e)
         return []
@@ -154,16 +141,16 @@ async def _search_graph(
 ) -> list[dict]:
     try:
         from core.neo4j_client import get_driver
+        from llm.graph_memory import search_words
 
         driver = get_driver()
         if not driver:
             return []
 
-        words = [w for w in query_text.split() if len(w) > 2]
-        if not words:
+        ft_query = search_words(query_text)
+        if not ft_query:
             return []
 
-        ft_query = " ".join(words)
         async with driver.session() as session:
             result = await session.run(
                 "CALL db.index.fulltext.queryNodes('entity_name_ft', $ft) YIELD node AS e, score "
@@ -209,32 +196,17 @@ async def unified_search(
 
     query_text = q.strip()
 
-    coros: list = []
-    coro_names: list[str] = []
-
+    # One after the other: they share one database session, which can't run two questions at once
+    results: list[dict] = []
     if scope in ("all", "files"):
         query_embedding = await embed(query_text, input_type="query")
-        if query_embedding:
-            coros.append(_search_files(db, current_user.id, query_embedding, query_text))
-            coro_names.append("files")
-
+        results += await _search_files(db, current_user.id, query_embedding, query_text)
     if scope in ("all", "conversations"):
-        coros.append(_search_conversations(db, current_user.id, query_text))
-        coro_names.append("conversations")
-
+        results += await _search_conversations(db, current_user.id, query_text)
     if scope in ("all", "memory"):
-        coros.append(_search_memory(db, current_user.id, query_text))
-        coro_names.append("memory")
-
+        results += await _search_memory(db, current_user.id, query_text)
     if scope in ("all", "graph"):
-        coros.append(_search_graph(current_user.id, query_text))
-        coro_names.append("graph")
-
-    results: list[dict] = []
-    if coros:
-        gathered = await asyncio.gather(*coros)
-        for name, res in zip(coro_names, gathered):
-            results.extend(res)
+        results += await _search_graph(current_user.id, query_text)
 
     results.sort(key=lambda r: -r["score"])
 

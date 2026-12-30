@@ -23,6 +23,10 @@ JWT_EXPIRE_MINUTES = _int_env("JWT_EXPIRE_MINUTES", 60)
 NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY")
 NIM_URL           = os.getenv("NIM_URL",           "https://integrate.api.nvidia.com/v1/chat/completions")
 NIM_EMBEDDING_URL = os.getenv("NIM_EMBEDDING_URL", "https://integrate.api.nvidia.com/v1/embeddings")
+# A search model on a computer without a graphics card needs about 10 s per piece of a file
+# and does one at a time: set 1 and 60 for it.
+EMBEDDING_AT_ONCE = max(1, _int_env("EMBEDDING_AT_ONCE", 4))    # pieces of a file sent together
+EMBEDDING_TIMEOUT = max(1, _int_env("EMBEDDING_TIMEOUT", 15))   # seconds to wait for one piece
 
 # ── Backend selection (NIM ⇄ self-hosted llama.cpp home server) ────────────────
 # Default "nim" → behavior identical to today (fully inert). Flip to "homeserver"

@@ -130,3 +130,37 @@ def test_a_database_fault_does_not_reach_the_chat(seed, db, monkeypatch):
     db.session.commit = AsyncMock(side_effect=RuntimeError("down"))
     asyncio.run(_note("a/x", 410))
     db.told.assert_not_awaited()
+
+
+# ── scheduled prompts ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("picked, answers, asked, paid", [
+    ("a/pick", {"a/pick": "hi"}, ["a/pick"], ["a/pick"]),
+    ("a/down", {SMALL: "hi"}, [SMALL], [SMALL]),                               # offline: Auto takes over
+    ("a/hidden", {SMALL: "hi"}, [SMALL], [SMALL]),
+    (None, {SMALL: "", SMART: "hi"}, [SMALL, SMART], [SMALL, SMART]),          # an empty answer costs too
+])
+def test_a_scheduled_prompt_moves_on_and_pays_for_what_answered(seed, monkeypatch, picked, answers, asked, paid):
+    from api.chat import helpers, usage_ledger
+    from models import ScheduledPrompt, ScheduledPromptRun, User
+    from services import scheduler_worker as sw
+    from tests.test_spend_counted import _db, _Session
+    seed(_entry(SMALL), _entry(SMART), _entry("a/pick", ttfb_ms=None), _entry("a/down", status="timeout"), _entry("a/hidden", enabled=False))
+    s   = ScheduledPrompt(id=uuid.uuid4(), user_id=7, name="s", prompt="p", cron_expr="0 0 * * *", model_override=picked)
+    run = ScheduledPromptRun(id=uuid.uuid4(), scheduled_prompt_id=s.id, status="running")
+    called = []
+
+    async def call(model, **_):
+        called.append(model)
+        return {"ok": model in answers, "content": answers.get(model), "error": None if model in answers else "http_500"}
+
+    record = AsyncMock()
+    monkeypatch.setattr(sw, "AsyncSessionLocal", _Session(_db(ScheduledPrompt=s, ScheduledPromptRun=run, User=User(id=7, is_active=True))))
+    monkeypatch.setattr(sw, "nim_call", call)
+    monkeypatch.setattr(sw, "process_file_async", AsyncMock())
+    monkeypatch.setattr(sw._storage, "save_text", AsyncMock(return_value=("/x", 2, "h")))
+    monkeypatch.setattr(helpers, "_check_cost_cap", AsyncMock())
+    monkeypatch.setattr(usage_ledger, "record_stateless_usage", record)
+    asyncio.run(sw.execute_scheduled_prompt(s.id, run.id))
+    assert run.status == "success" and called == asked
+    assert [c.kwargs["model"] for c in record.await_args_list] == paid

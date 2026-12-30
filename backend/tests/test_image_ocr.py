@@ -66,7 +66,7 @@ async def test_process_image_sets_media_type():
 
     with patch("services.processor.extract_text", return_value="ocr extracted text"):
         with patch("services.processor.chunk_text", return_value=["chunk1"]):
-            with patch("services.processor.embed", return_value=[0.1] * 1024):
+            with patch("services.processor.embed_many", return_value=[[0.1] * 1024]):
                 await _process(db, "fake-id", "/fake/path.png", "image/png")
 
     assert row.media_type == "image"
@@ -130,7 +130,7 @@ async def test_process_image_ocr_text_capped_at_10000():
     with patch("services.processor.config.IMAGE_OCR_ENABLED", True):
         with patch("services.processor.extract_text", return_value=long_text):
             with patch("services.processor.chunk_text", return_value=["chunk1"]):
-                with patch("services.processor.embed", return_value=[0.1] * 1024):
+                with patch("services.processor.embed_many", return_value=[[0.1] * 1024]):
                     await _process(db, "fake-id", "/fake/path.png", "image/png")
 
     assert row.media_type == "image"

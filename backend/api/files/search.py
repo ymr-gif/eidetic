@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from auth.security import get_current_user
 from core.db import get_db
 from llm.embeddings import embed
+from llm.retriever import files_by_words
 from models import File as FileModel, FileChunk, User
 
 router = APIRouter()
@@ -110,11 +111,9 @@ async def search_files(
         return []
 
     query_embedding = await embed(q, input_type="query")
-    if not query_embedding:
-        raise HTTPException(status_code=500, detail="Embedding failed")
 
     # Vector search with file metadata + raw similarity
-    vec_result = await db.execute(
+    vec_result = query_embedding and await db.execute(
         select(
             FileChunk.id, FileChunk.content, FileModel.id.label("file_id"), FileModel.filename,
             (1.0 - FileChunk.embedding.cosine_distance(query_embedding)).label("sim")
@@ -125,7 +124,7 @@ async def search_files(
         .order_by(FileChunk.embedding.cosine_distance(query_embedding))
         .limit(k_dense)
     )
-    vec_rows = [(r.id, r.content, r.file_id, r.filename, float(r.sim)) for r in vec_result.all()]
+    vec_rows = [(r.id, r.content, r.file_id, r.filename, float(r.sim)) for r in vec_result.all()] if vec_result else []
 
     # BM25 search with file metadata + raw rank
     bm25_rows: list[tuple] = []
@@ -148,6 +147,15 @@ async def search_files(
         bm25_rows = [(r.id, r.content, r.file_id, r.filename, float(r.rank)) for r in bm25_result.all()]
     except Exception as e:
         logger.warning("[search] bm25 failed err=%s", e)
+
+    # By any word: everything when the search model is down, else the pieces it hasn't read yet
+    known  = {r[0] for r in bm25_rows}
+    worded = [r for r in await files_by_words(db, file_ids, q, k_sparse, only_unread=bool(query_embedding))
+              if r[0] not in known]
+    if worded:
+        names = dict((await db.execute(
+            select(FileModel.id, FileModel.filename).where(FileModel.id.in_({r[1] for r in worded})))).all())
+        bm25_rows += [(cid, content, fid, names.get(fid, ""), rank) for cid, fid, content, rank in worded]
 
     result = _fuse(vec_rows, bm25_rows, top_k, fusion_mode, alpha, k_dense, k_sparse, debug)
     if debug:

@@ -1,5 +1,4 @@
 import math
-from datetime import datetime, timezone
 
 _SALIENCE_DECAY = 0.95
 
@@ -20,16 +19,6 @@ def decay_salience(salience: float, cycles: int = 1) -> float:
     for _ in range(cycles):
         salience *= _SALIENCE_DECAY
     return round(max(salience, 0.0), 4)
-
-
-def score_facts(content: str, fact_saliences: dict) -> list[tuple[str, float]]:
-    lines = [l for l in content.split("\n") if l.strip()]
-    scored = []
-    for l in lines:
-        score = fact_saliences.get(l.strip(), 1.0)
-        scored.append((l, score))
-    scored.sort(key=lambda x: -x[1])
-    return scored
 
 
 def bump_fact_saliences(facts: list[str], fact_saliences: dict) -> dict:

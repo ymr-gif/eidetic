@@ -10,11 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth.security import get_current_user
 from core.db import get_db
+from llm.graph_memory import forget_file
 from models import File as FileModel, FileChunk, User
 from observability.file_metrics import record_delete, record_upload
 from rate_limiter import limit
-from services.file_service import write_content
+from services.file_service import CannotRead, forget_answers, readable_text, write_content
 from services.processor import process_file_async
+from storage.storage_manager import bad_name
 
 from .utils import MAX_FILE_SIZE, _file_dict, _get_file_or_404, logger, storage
 
@@ -30,6 +32,8 @@ async def upload_file(
 ):
     if file.size and file.size > MAX_FILE_SIZE:
         raise HTTPException(status_code=413, detail="File too large (max 50 MB)")
+    if bad_name(file.filename):
+        raise HTTPException(status_code=422, detail="This file name can't be used. Rename the file and try again.")
 
     try:
         storage_path, filename, size_bytes, sha256 = await storage.save_file(file)
@@ -92,9 +96,15 @@ async def delete_file(
 ):
     fid, f = await _get_file_or_404(file_id, db, current_user.id)
     await db.execute(delete(FileChunk).where(FileChunk.file_id == fid))
+    await forget_answers(db, current_user.id, fid)
     await db.delete(f)
     await db.commit()
     record_delete()
+    try:
+        await asyncio.wait_for(forget_file(current_user.id, str(fid)), 10)
+    except Exception:
+        # forget_missing_files tries again every 10 minutes
+        logger.exception("[files] graph still holds facts of a deleted file user=%s file=%s", current_user.id, fid)
     try:
         Path(f.storage_path).unlink(missing_ok=True)
     except Exception:
@@ -107,13 +117,17 @@ async def get_file_content(
     file_id:      str,
     db:           AsyncSession = Depends(get_db),
     current_user: User         = Depends(get_current_user),
+    _:            None         = limit(60, 60, "file_view"),
 ):
-    _, f = await _get_file_or_404(file_id, db, current_user.id)
+    f = (await _get_file_or_404(file_id, db, current_user.id))[1]
+    await db.commit()  # give the connection back: reading can take a while
     try:
-        content = Path(f.storage_path).read_text(encoding="utf-8", errors="replace")
+        content, editable = await readable_text(f)
+    except CannotRead as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except Exception:
         raise HTTPException(status_code=500, detail="Could not read file")
-    return {"filename": f.filename, "content": content, "mime_type": f.mime_type}
+    return {"filename": f.filename, "content": content, "mime_type": f.mime_type, "editable": editable}
 
 
 @router.get("/{file_id}/status")
@@ -159,16 +173,19 @@ async def rename_file(
     return _file_dict(f)
 
 
+class ContentRequest(BaseModel):
+    content: str
+
+
 @router.put("/{file_id}/content")
 async def put_file_content(
     file_id:      str,
-    body:         dict,
+    body:         ContentRequest,
     db:           AsyncSession = Depends(get_db),
     current_user: User         = Depends(get_current_user),
 ):
     fid, _ = await _get_file_or_404(file_id, db, current_user.id)
-    content = body.get("content", "")
-    result  = await write_content(db, current_user.id, fid, content)
+    result = await write_content(db, current_user.id, fid, body.content)
     if result.startswith("Error"):
-        raise HTTPException(status_code=400, detail=result)
+        raise HTTPException(status_code=400, detail=result.removeprefix("Error: "))
     return {"ok": True, "message": result}

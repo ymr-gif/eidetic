@@ -1,17 +1,17 @@
 import logging
-from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import MODELS
 from core.db import AsyncSessionLocal
-from models import MemoryConflict, UserMemory, UserMemoryVersion
+from models import UserMemory
 from llm.nim import call
 from llm.model_extras import apply_request_extras
 from core.locks import user_write_lock
 from .prompts import _COMPACT_SYSTEM, _NO_UPDATE
 from .salience import decay_fact_saliences, decay_salience
-from .conflicts import detect_conflicts
+from .conflicts import record_conflicts
+from .sheet import join_approved, model_sheet, new_version, split_approved
 
 logger = logging.getLogger("summarizer")
 
@@ -34,7 +34,9 @@ async def compact_memory(user_id: int) -> None:
         async with AsyncSessionLocal() as db:
             try:
                 async with user_write_lock(db, user_id):
-                    await _compact_memory(db, user_id)
+                    changed = await _compact_memory(db, user_id)
+                if changed:
+                    await record_conflicts(db, user_id)
             except Exception:
                 logger.exception("[summarizer] compact_memory failed user_id=%s", user_id)
     finally:
@@ -46,36 +48,29 @@ async def compact_memory(user_id: int) -> None:
                 pass
 
 
-async def _compact_memory(db: AsyncSession, user_id: int) -> None:
+async def _compact_memory(db: AsyncSession, user_id: int) -> bool:
+    """True when the sheet has a new, shorter version."""
     row = await db.get(UserMemory, user_id)
     if not row or not row.content:
-        return
+        return False
 
-    current = row.content.strip()
+    before, version   = row.content, row.version
+    current, approved = split_approved(before)
     if len(current.split()) < 100:
         logger.info("[summarizer] compact skip user_id=%s too small (%d words)", user_id, len(current.split()))
-        return
+        return False
 
     row.salience = decay_salience(row.salience)
     row.fact_saliences = decay_fact_saliences(row.fact_saliences or {})
 
     if row.salience < 0.3:
-        db.add(UserMemoryVersion(
-            user_id         = user_id,
-            version         = row.version,
-            content         = row.content         or "",
-            project_summary = row.project_summary or "",
-        ))
-        row.content         = ""
-        row.project_summary = ""
-        row.version        += 1
+        new_version(db, row, join_approved("", approved), "")
         row.salience        = 0.0
         row.confidence      = 0.0
         row.fact_saliences  = {}
-        row.updated_at      = datetime.now(timezone.utc)
         await db.commit()
         logger.info("[summarizer] compact cleared user_id=%s (salience below 0.3)", user_id)
-        return
+        return False
 
     prompt = f"""\
 Current memory sheet:
@@ -97,43 +92,23 @@ Keep high-salience facts only. Output the full compacted sheet or {_NO_UPDATE}.\
 
     if not result.get("ok"):
         logger.warning("[summarizer] compact nim failed user_id=%s", user_id)
-        return
+        return False
 
-    updated = (result.get("content") or "").strip()
-    if not updated or updated == _NO_UPDATE:
+    updated = model_sheet(result.get("content"))
+    if not updated:
         logger.info("[summarizer] compact noop user_id=%s", user_id)
-        return
+        return False
 
-    words = updated.split()
-    if len(words) > 500:
-        updated = " ".join(words[:500])
-
-    now = datetime.now(timezone.utc)
-
-    db.add(UserMemoryVersion(
-        user_id         = user_id,
-        version         = row.version,
-        content         = row.content         or "",
-        project_summary = row.project_summary or "",
-    ))
-    row.content       = updated
-    row.version      += 1
+    # The person may have changed the sheet while the model was thinking.
+    row = await db.get(UserMemory, user_id, with_for_update=True, populate_existing=True)
+    if not row or row.version != version:
+        await db.rollback()
+        logger.info("[summarizer] compact dropped, sheet changed user_id=%s", user_id)
+        return False
+    new_version(db, row, join_approved(updated, approved))
     row.salience      = min(row.salience + 0.1, 2.0)
     row.confidence    = min(row.confidence + 0.05, 1.0)
-    row.updated_at    = now
-
-    conflicts = await detect_conflicts(updated)
-    for c in conflicts:
-        db.add(MemoryConflict(
-            user_id=user_id,
-            fact_a=c["fact_a"],
-            fact_b=c["fact_b"],
-            conflict_type=c["conflict_type"],
-            resolution="unresolved",
-        ))
-    if conflicts:
-        await db.flush()
-    logger.info("[conflicts] user_id=%s detected=%d", user_id, len(conflicts))
 
     await db.commit()
-    logger.info("[summarizer] compact done user_id=%s words=%d->%d salience=%.4f", user_id, len(current.split()), len(words), row.salience)
+    logger.info("[summarizer] compact done user_id=%s words=%d->%d salience=%.4f", user_id, len(current.split()), len(updated.split()), row.salience)
+    return True

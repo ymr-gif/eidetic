@@ -16,6 +16,7 @@ See `.env.example` for all variables. Commonly changed:
 | `MODEL_CODER` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Override coder model |
 | `MODEL_REASONING` | `nvidia/nemotron-3-super-120b-a12b` | Override reasoning model |
 | `MODEL_EMBEDDING` | `nvidia/nemotron-3-embed-1b` | Changing this triggers a full re-embed (now 2048d) |
+| `EMBEDDING_AT_ONCE` / `EMBEDDING_TIMEOUT` | `4` / `15` | Pieces of a file sent to the search model together, and seconds to wait for one. Use `1` / `60` for a model on a computer without a graphics card |
 | `CATALOG_CHECK_DAY` / `CATALOG_CHECK_HOUR` / `CATALOG_CHECK_TZ` | `sun` / `4` / `Asia/Manila` | When all models are checked, once a week |
 | `CATALOG_SMALL_CHECK_HOURS` | `6` | Hours between checks of only the models in use; `0` turns it off |
 | `AUTO_USE_CHECKED_MODELS` | `true` | Auto skips models that did not answer their last check and has other checked ones as backup |

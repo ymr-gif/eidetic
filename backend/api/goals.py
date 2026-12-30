@@ -44,6 +44,8 @@ async def list_goals(
     db:           AsyncSession = Depends(get_db),
     current_user: User         = Depends(get_current_user),
 ):
+    if status and status not in ("active", "completed", "paused"):
+        raise HTTPException(status_code=422, detail="Status must be active, completed or paused.")
     stmt = select(UserGoal).where(UserGoal.user_id == current_user.id)
     if status:
         stmt = stmt.where(UserGoal.status == status)

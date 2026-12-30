@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import uuid
 
 from config import MODELS
@@ -24,8 +25,8 @@ async def _embed_exchange(
         try:
             exchange = f"{user_text[:300]}\n{assistant_text[:400]}"
             emb = await embed_text(exchange, input_type="passage")
-            if emb:
-                await retriever.store_exchange(message_id, conversation_id, user_text, assistant_text, emb)
+            # Without numbers it is still found by its words (fill_missing_embeddings adds them later).
+            await retriever.store_exchange(message_id, conversation_id, user_text, assistant_text, emb)
             return
         except Exception:
             if attempt == 0:
@@ -43,15 +44,28 @@ async def _generate_proactive(user_msg: str, ai_msg: str) -> str | None:
         return None
 
 
-async def _auto_title(conv_id: uuid.UUID, user_msg: str, ai_msg: str) -> None:
+_TITLE_PROMPT = (
+    "Write a title of 2 to 6 words for a chat that starts with the message below. "
+    "Name its topic, like a heading in a notebook: \"Clay kiln temperatures\", \"Trip to Cebu\". "
+    "Don't answer the message, don't describe the user, no quotes, no full stop.\n\n"
+    "Message: {message}\n\nTitle:"
+)
+
+
+def _clean_title(text: str) -> str:
+    """The model's reply, cut down to a bare title."""
+    line = next((ln for ln in (text or "").splitlines() if ln.strip(" #*\"'`.")), "")
+    line = re.sub(r"^\W*title\W*:\s*", "", line, flags=re.IGNORECASE)
+    return " ".join(line.strip(" #*\"'`").rstrip(".;").split()).strip("\"'` ")
+
+
+async def _auto_title(conv_id: uuid.UUID, user_msg: str) -> None:
+    """From the question only: later chats see titles, and an answer may quote a deleted file."""
     from sqlalchemy import update
     from core.db import AsyncSessionLocal
     from llm.nim import call
     from llm.model_extras import apply_request_extras
-    prompt = (
-        f"Summarize this exchange in 6 words or fewer:\n"
-        f"User: {user_msg[:200]}\nAI: {ai_msg[:200]}"
-    )
+    prompt = _TITLE_PROMPT.format(message=user_msg[:300])
     try:
         result = await call(
             model      = MODELS["llama"],
@@ -59,7 +73,7 @@ async def _auto_title(conv_id: uuid.UUID, user_msg: str, ai_msg: str) -> None:
             request_id = f"title-{conv_id}",
             model_params = apply_request_extras(MODELS["llama"], None),
         )
-        title = (result.get("content") or "").strip().strip('"').strip("'")
+        title = _clean_title(result.get("content"))
         if title and len(title) <= 80:
             async with AsyncSessionLocal() as db:
                 await db.execute(

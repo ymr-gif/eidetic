@@ -327,6 +327,11 @@ async def calendar_execute(
 ):
     from llm.tools.calendar import _calendar_create_event, _calendar_update_event, _calendar_delete_event
 
+    needed  = {"create": ("summary", "start", "end"), "update": ("event_id",), "delete": ("event_id",)}[body.op]
+    missing = [k for k in needed if not body.args.get(k)]
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Missing: {', '.join(missing)}.")
+
     try:
         if body.op == "create":
             result = await _calendar_create_event(
@@ -356,8 +361,11 @@ async def calendar_execute(
             raise HTTPException(status_code=400, detail=f"Unknown operation: {body.op}")
     except Exception as e:
         logger.warning("[integrations] calendar_execute failed op=%s err=%s", body.op, e)
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail="Google Calendar didn't accept this change. Try again.")
 
+    # The calendar functions answer in words, also when nothing was changed
+    if not result.startswith(("Created event", "Updated event", "Deleted event")):
+        raise HTTPException(status_code=400, detail=result)
     return {"ok": True, "summary": result}
 
 

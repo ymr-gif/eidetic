@@ -56,7 +56,7 @@ async def stream_file_status(
                         data["progress"] = pct
                     yield f"data: {_json.dumps(data)}\n\n"
 
-                if status in ("ready", "error"):
+                if status in ("ready", "partial", "failed", "error"):
                     break
                 await asyncio.sleep(0.8)
         except asyncio.CancelledError:

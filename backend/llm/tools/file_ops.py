@@ -1,13 +1,14 @@
 import asyncio
 import logging
 import uuid
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import ConversationFile, File as FileModel
-from services.file_service import append_content, patch_content, write_content
-from storage.storage_manager import StorageManager
+from services.file_service import CannotRead, append_content, patch_content, readable_text, write_content
+from storage.storage_manager import StorageManager, bad_name
 
 logger = logging.getLogger("tools")
 
@@ -38,27 +39,26 @@ async def _list_files(db: AsyncSession, conv_id: uuid.UUID, user_id: int) -> str
     return "\n".join(lines)
 
 
-def _sync_read_file_content(path: str, max_size: int) -> str:
-    with open(path, "r", encoding="utf-8", errors="replace") as fh:
-        return fh.read(max_size)
-
-
 async def _read_file(db: AsyncSession, user_id: int, file_id: uuid.UUID) -> str:
     f = await db.get(FileModel, file_id)
     if not f or f.user_id != user_id:
         return "Error: file not found or access denied."
+    await db.commit()  # give the connection back: reading can take a while
     try:
-        content = await asyncio.to_thread(_sync_read_file_content, f.storage_path, MAX_FILE_READ)
-        truncated = len(content) == MAX_FILE_READ
+        content, _ = await readable_text(f, MAX_FILE_READ + 1)
+        truncated  = len(content) > MAX_FILE_READ
+        content    = content[:MAX_FILE_READ]
         logger.info("[tools] read_file file_id=%s chars=%d truncated=%s", file_id, len(content), truncated)
         if truncated:
             content += f"\n\n[File truncated at {MAX_FILE_READ:,} characters — use search_in_file to find specific sections]"
         else:
             content += f"\n\n[Complete file — {len(content):,} chars. No further reads needed.]"
         return content
+    except CannotRead as e:
+        return f"Error: {e}"
     except Exception as e:
         logger.warning("[tools] read_file failed file_id=%s err=%s", file_id, e)
-        return f"Error reading file: {e}"
+        return "Error: the file could not be read."
 
 
 async def _write_file(db: AsyncSession, user_id: int, file_id: uuid.UUID, content: str) -> str:
@@ -73,27 +73,34 @@ async def _create_file(
     content: str,
 ) -> str:
     from services.processor import process_file_async
-    storage = StorageManager()
+    name = name.strip()
+    if bad_name(name):
+        return "Error: this file name can't be used. Choose a plain name such as notes.txt."
+    storage_path = None
     try:
-        storage_path, size_bytes = await storage.save_text(content, name[:80])
+        storage_path, size_bytes, sha256 = await StorageManager().save_text(content, name)
         f = FileModel(
             user_id       = user_id,
-            filename      = name[:255],
+            filename      = name,
             mime_type     = "text/plain",
             size_bytes    = size_bytes,
             storage_path  = storage_path,
             upload_status = "uploaded",
+            sha256_hash   = sha256,
         )
-        db.add(f)
-        await db.flush()
-        db.add(ConversationFile(conversation_id=conv_id, file_id=f.id))
+        async with db.begin_nested():  # a failure here must not take the person's message with it
+            db.add(f)
+            await db.flush()
+            db.add(ConversationFile(conversation_id=conv_id, file_id=f.id))
         await db.commit()
         asyncio.create_task(process_file_async(f.id, storage_path, "text/plain"))
         logger.info("[tools] create_file file_id=%s name=%s", f.id, name)
         return f"File '{name}' created and attached to conversation (id={f.id}). Processing in background."
     except Exception as e:
         logger.warning("[tools] create_file failed name=%s err=%s", name, e)
-        return f"Error creating file: {e}"
+        if storage_path:
+            Path(storage_path).unlink(missing_ok=True)
+        return "Error: the file could not be created."
 
 
 async def _append_to_file(db: AsyncSession, user_id: int, file_id: uuid.UUID, content: str) -> str:

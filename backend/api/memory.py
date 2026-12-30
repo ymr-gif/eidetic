@@ -1,8 +1,7 @@
-import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -12,9 +11,10 @@ from auth import get_current_user
 from core.arq_pool import get_arq_pool
 from core.db import get_db
 from llm.summarizer.salience import decay_salience
-from llm.summarizer.conflicts import detect_conflicts, resolve_conflict
-from llm.summarizer.memory import restructure_memory
+from llm.summarizer.conflicts import record_conflicts, resolve_conflict
+from llm.summarizer.sheet import SheetFull, approve, cut_words, fit_sheet, new_version
 from models import MemoryConflict, User, UserMemory, UserMemoryVersion
+from rate_limiter import limit
 
 router = APIRouter(prefix="/memory", tags=["memory"])
 logger = logging.getLogger("memory")
@@ -22,7 +22,7 @@ logger = logging.getLogger("memory")
 
 class MemoryUpdate(BaseModel):
     content:         str = ""
-    project_summary: str = ""
+    project_summary: str | None = ""  # exports may carry null here
 
 
 class WriteMemoryBody(BaseModel):
@@ -35,18 +35,13 @@ class ResolveBody(BaseModel):
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
-def _truncate(text: str, max_words: int) -> str:
-    words = text.split()
-    return " ".join(words[:max_words]) if len(words) > max_words else text
-
-
 async def _write_memory(
     body:         MemoryUpdate,
     current_user: User,
     db:           AsyncSession,
 ) -> dict:
-    content         = _truncate(body.content.strip(),         500)
-    project_summary = _truncate(body.project_summary.strip(), 300)
+    content         = fit_sheet(body.content)
+    project_summary = cut_words((body.project_summary or "").strip(), 300)
     now             = datetime.now(timezone.utc)
 
     row = await db.scalar(
@@ -56,16 +51,7 @@ async def _write_memory(
     )
 
     if row:
-        db.add(UserMemoryVersion(
-            user_id         = current_user.id,
-            version         = row.version,
-            content         = row.content         or "",
-            project_summary = row.project_summary or "",
-        ))
-        row.content         = content
-        row.project_summary = project_summary
-        row.version        += 1
-        row.updated_at      = now
+        new_version(db, row, content, project_summary)
     else:
         row = UserMemory(
             user_id         = current_user.id,
@@ -90,6 +76,7 @@ async def _write_memory(
 @router.post("/write")
 async def write_memory_fact(
     body:         WriteMemoryBody,
+    _:            None         = limit(30, 60, "memory_write"),
     current_user: User         = Depends(get_current_user),
     db:           AsyncSession = Depends(get_db),
 ):
@@ -102,22 +89,20 @@ async def write_memory_fact(
         .with_for_update()
     )
 
+    try:
+        content = approve(row.content if row else "", fact)
+    except SheetFull as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
     if row:
-        db.add(UserMemoryVersion(
-            user_id         = current_user.id,
-            version         = row.version,
-            content         = row.content         or "",
-            project_summary = row.project_summary or "",
-        ))
-        existing = (row.content or "").strip()
-        row.content = (existing + "\n" + fact) if existing else fact
-        row.version += 1
+        new_version(db, row, content)
         row.salience = (row.salience or 0.0) + 0.1
-        row.updated_at = now
     else:
         row = UserMemory(
             user_id         = current_user.id,
-            content         = fact,
+            content         = content,
             version         = 1,
             salience        = 0.1,
             updated_at      = now,
@@ -125,7 +110,6 @@ async def write_memory_fact(
         db.add(row)
 
     await db.commit()
-    asyncio.create_task(restructure_memory(current_user.id))
     return {"status": "ok", "fact": fact}
 
 
@@ -193,7 +177,7 @@ async def export_memory(
     row  = await db.get(UserMemory, current_user.id)
     data = {
         "content":         row.content         if row else "",
-        "project_summary": row.project_summary if row else "",
+        "project_summary": (row.project_summary or "") if row else "",
         "version":         row.version         if row else 0,
         "exported_at":     datetime.now(timezone.utc).isoformat(),
     }
@@ -214,6 +198,7 @@ async def import_memory(
 
 @router.post("/compact")
 async def compact_memory(
+    _:            None = limit(5, 60, "memory_compact"),
     current_user: User = Depends(get_current_user),
 ):
     pool = get_arq_pool()
@@ -278,43 +263,26 @@ async def resolve_conflict_endpoint(
     try:
         cid = _uuid.UUID(conflict_id)
     except ValueError:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid conflict_id")
     conflict = await db.get(MemoryConflict, cid)
     if not conflict or conflict.user_id != current_user.id:
-        from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Conflict not found")
-    valid = {"keep_a", "keep_b", "merge", "discard_both"}
+    valid = ("keep_a", "keep_b", "merge", "discard_both", "keep_both")
     if body.strategy not in valid:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=400, detail=f"strategy must be one of {valid}")
-    await resolve_conflict(conflict, body.strategy, db)
+        raise HTTPException(status_code=400, detail=f"strategy must be one of {', '.join(valid)}")
+    if not await resolve_conflict(conflict, body.strategy, db):
+        raise HTTPException(status_code=409, detail="This was already settled.")
     await db.commit()
-    return {"status": "ok", "resolution": body.strategy}
+    return {"status": "ok", "resolution": conflict.resolution}
 
 
 @router.post("/conflicts/scan")
 async def scan_conflicts(
+    _:            None         = limit(5, 60, "memory_scan"),
     current_user: User         = Depends(get_current_user),
     db:           AsyncSession = Depends(get_db),
 ):
-    mem = await db.get(UserMemory, current_user.id)
-    if not mem or not mem.content:
-        return {"detected": 0}
-    conflicts = await detect_conflicts(mem.content)
-    expires = datetime.now(timezone.utc) + timedelta(days=7)
-    for c in conflicts:
-        db.add(MemoryConflict(
-            user_id=current_user.id,
-            fact_a=c["fact_a"],
-            fact_b=c["fact_b"],
-            conflict_type=c["conflict_type"],
-            resolution="unresolved",
-            expires_at=expires,
-        ))
-    if conflicts:
-        await db.commit()
-    return {"detected": len(conflicts)}
+    return {"detected": await record_conflicts(db, current_user.id)}
 
 
 @router.get("/history")

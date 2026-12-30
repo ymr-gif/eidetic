@@ -58,7 +58,7 @@ DELETE /files/{id}
 GET  /memory                          compressed memory + conflict count
 POST /memory/write                    confirm a memory write (from agent)
 GET  /memory/conflicts                list unresolved conflicts
-POST /memory/conflicts/{id}/resolve   resolve: keep_a | keep_b | merge | discard_both
+POST /memory/conflicts/{id}/resolve   resolve: keep_a | keep_b | merge | discard_both | keep_both
 GET  /graph/stats
 GET  /graph/sample?limit=&entity_type=
 DELETE /graph/entities/{name}

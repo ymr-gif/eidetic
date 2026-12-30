@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import logging
 
+from sqlalchemy import select
+
 from models import ToolCallLog
 
 from .base import Tool
@@ -84,15 +86,20 @@ async def run_tool(name: str, args: dict, ctx: ToolContext) -> str:
     if ctx.db is not None:
         try:
             preview = result if (result.startswith(ASK_USER_PREFIX) or result.startswith(CONFIRM_WRITE_PREFIX) or result.startswith(CONFIRM_CALENDAR_PREFIX)) else result[:500]
-            ctx.db.add(ToolCallLog(
-                user_id=ctx.user_id,
-                conversation_id=ctx.conv_id,
-                tool_name=name,
-                args=args,
-                result_preview=preview,
-            ))
-            await ctx.db.flush()
-        except Exception:
-            await ctx.db.rollback()
+            async with ctx.db.begin_nested():
+                ctx.db.add(ToolCallLog(
+                    user_id=ctx.user_id,
+                    conversation_id=ctx.conv_id,
+                    tool_name=name,
+                    args=args,
+                    result_preview=preview,
+                ))
+        except Exception as e:
+            # Only the log line is lost, not the person's message waiting in the same transaction.
+            logger.warning("[tools] call log not saved name=%s err=%s", name, type(e).__name__)
+            try:
+                await ctx.db.execute(select(1))
+            except Exception:
+                await ctx.db.rollback()  # the tool itself broke the transaction
 
     return result

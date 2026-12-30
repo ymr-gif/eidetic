@@ -2,10 +2,11 @@ import json
 import logging
 import re
 import uuid
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -83,7 +84,7 @@ async def get_messages(
     result = await db.execute(
         select(Message)
         .where(Message.conversation_id == cid)
-        .order_by(Message.created_at.asc())
+        .order_by(Message.created_at.asc(), Message.role.desc())  # same moment: question first
     )
     msgs = result.scalars().all()
     return [
@@ -100,17 +101,21 @@ async def get_messages(
             "query_type":        (m.render_meta or {}).get("query_type", ""),
             "src_count":         (m.render_meta or {}).get("src_count", 0),
             "provenance":        (m.render_meta or {}).get("provenance", []),
+            "compare":           (m.render_meta or {}).get("compare"),
         }
         for m in msgs
     ]
 
 
-def _safe_filename(title: str, ext: str) -> str:
-    safe = re.sub(r'[\"\r\n\x00-\x1f\\]', '', title)[:40].strip() or 'conversation'
-    return f"{safe}.{ext}"
+def _download_as(title: str, ext: str) -> dict:
+    """Header that names the download. Headers hold plain letters only, so the real title goes along encoded."""
+    safe  = re.sub(r'[\"\r\n\x00-\x1f\\/]', '', title or '')[:40].strip() or 'conversation'
+    plain = re.sub(r'[^\x20-\x7e]', '', safe).strip() or 'conversation'
+    return {"Content-Disposition": f"attachment; filename=\"{plain}.{ext}\"; filename*=UTF-8''{quote(f'{safe}.{ext}', safe='')}"}
 
 
 class ConversationPatch(BaseModel):
+    title:         str | None = Field(None, max_length=100)
     system_prompt: str | None = None
     locked_model:  str | None = None
 
@@ -133,6 +138,16 @@ async def patch_conversation(
 
     updated = body.model_dump(exclude_unset=True)
 
+    if "title" in updated:
+        title = " ".join("".join(c if c.isprintable() else " " for c in body.title or "").split())
+        if not title:
+            raise HTTPException(status_code=422, detail="Type a name for this chat.")
+        if is_ledger(conv):
+            raise HTTPException(status_code=409, detail="This is the usage record and can't be renamed")
+        if title == LEDGER_TITLE:
+            raise HTTPException(status_code=422, detail="This name is taken. Type another one.")
+        conv.title = title
+
     if "system_prompt" in updated:
         conv.system_prompt = body.system_prompt.strip() or None if body.system_prompt else None
 
@@ -146,6 +161,7 @@ async def patch_conversation(
     return {
         "ok":             True,
         "memory_enabled": True,
+        "title":          conv.title,
         "system_prompt":  conv.system_prompt  or "",
         "locked_model":   conv.locked_model   or "",
         "locked_model_available": (_resolve_model(conv.locked_model) is not None) if conv.locked_model else None,
@@ -159,6 +175,8 @@ async def export_conversation(
     db:              AsyncSession = Depends(get_db),
     current_user:    User         = Depends(get_current_user),
 ):
+    if format not in ("markdown", "md", "json"):
+        raise HTTPException(status_code=422, detail="Format must be markdown or json.")
     try:
         cid = uuid.UUID(conversation_id)
     except ValueError:
@@ -171,7 +189,7 @@ async def export_conversation(
     result = await db.execute(
         select(Message)
         .where(Message.conversation_id == cid)
-        .order_by(Message.created_at.asc())
+        .order_by(Message.created_at.asc(), Message.role.desc())  # same moment: question first
     )
     msgs = result.scalars().all()
 
@@ -192,7 +210,7 @@ async def export_conversation(
         return StreamingResponse(
             iter([payload]),
             media_type="application/json",
-            headers={"Content-Disposition": f"attachment; filename=\"{_safe_filename(conv.title, 'json')}\""},
+            headers=_download_as(conv.title, "json"),
         )
 
     def _md_lines():
@@ -204,7 +222,7 @@ async def export_conversation(
     return StreamingResponse(
         _md_lines(),
         media_type="text/markdown",
-        headers={"Content-Disposition": f"attachment; filename=\"{_safe_filename(conv.title, 'md')}\""},
+        headers=_download_as(conv.title, "md"),
     )
 
 

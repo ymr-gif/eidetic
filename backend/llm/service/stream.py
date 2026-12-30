@@ -39,6 +39,9 @@ _MAX_IDENTICAL_CALLS = 3
 logger = logging.getLogger("service")
 
 
+TOO_LONG = "This answer took too long and was stopped. Ask for a shorter answer or a smaller part."
+
+
 def _text_of(messages: list[dict]) -> str:
     """The words sent to the model, without pictures: only used to guess a token count."""
     parts = []
@@ -213,14 +216,15 @@ async def generate_response(message: str, request_id: str, user_id: int, model_o
             "usage":         result.get("usage"),
         }
 
+        if fallback_used:  # not kept: it would come back as the first model's own
+            metrics.record_fallback()
+            return payload
+
         try:
             await set_cached_response(message, payload, user_id=user_id, model=cache_model)
             metrics.record_cache_write()
         except Exception as e:
             logger.warning("[cache] write_failed err=%s", e)
-
-        if fallback_used:
-            metrics.record_fallback()
 
         return payload
 
@@ -300,6 +304,8 @@ async def _stream_turn(
     picture_text:     str | None        = None,  # set: the picture was read here, answer from this
     pictures:         list[dict]        = (),    # sent earlier in this chat (kept_pictures.load)
 ):
+    # "Remember this" must show its card every time, so it is never answered from the cache.
+    to_remember = fact_to_remember(message) if db is not None else None
     use_cache = not _needs_memory_tool(message) and _is_cacheable(
         user_id=user_id, history=history, model_params=model_params, image_b64=image_b64,
         file_ids=file_ids, file_chunks=file_chunks, memory_sheet=memory_sheet,
@@ -559,6 +565,7 @@ async def _stream_turn(
     # which fires on both boundaries: a new model attempt and a new tool round-trip).
     _turn_start = time.monotonic()
     _turn_token_chars = 0
+    _card_shown = False  # the "keep this?" card is out, and the rest of the message still needs an answer
 
     for idx, current_model in enumerate(fallback_chain):
         fallback_used  = idx > 0
@@ -599,7 +606,7 @@ async def _stream_turn(
             if _budget_reason:
                 logger.warning("[service] stream_turn_budget_exceeded reason=%s", _budget_reason)
                 yield {"type": "status", "stage": "budget", "detail": _budget_reason, "level": "error"}
-                yield {"type": "error", "message": _budget_reason}
+                yield {"type": "error", "message": TOO_LONG}
                 return
 
             accumulated      = []
@@ -656,7 +663,7 @@ async def _stream_turn(
                     await _gen.aclose()
                     logger.warning("[service] stream_budget_exceeded reason=%s", _budget_reason)
                     yield {"type": "status", "stage": "budget", "detail": _budget_reason, "level": "error"}
-                    yield {"type": "error", "message": _budget_reason}
+                    yield {"type": "error", "message": TOO_LONG}
                     return
 
                 _call_ms = int((time.monotonic() - _t_call) * 1000)
@@ -753,7 +760,18 @@ async def _stream_turn(
                         break
 
                     if result.startswith(CONFIRM_WRITE_PREFIX):
-                        fact = result[len(CONFIRM_WRITE_PREFIX):]
+                        fact = result[len(CONFIRM_WRITE_PREFIX):].strip() or (to_remember[0] if to_remember else message)
+                        if to_remember and not to_remember[1]:
+                            # The message asks for more than this: show the card, then answer the rest.
+                            if not _card_shown:
+                                yield {"type": "confirm_write_memory", "fact": fact}
+                            _card_shown = _force_no_tools = True
+                            tool_messages.append({"role": "assistant", "tool_calls": [tc]})
+                            tool_messages.append({"role": "tool", "tool_call_id": tc["id"], "content": (
+                                "A card now asks the user to confirm this. Don't mention it. "
+                                "Answer the rest of their message.")})
+                            continue
+                        yield {"type": "token", "content": NOT_SAVED_YET}
                         yield {"type": "confirm_write_memory", "fact": fact}
                         done_ev = {"type": "done", "model": current_model, "cache_hit": False, "fallback_used": fallback_used, "web_searched": _web_searched, "url_fetched": _url_fetched, "drive_read": _drive_read, "drive_file_name": _drive_file_name}
                         if nim_usage:
@@ -805,6 +823,18 @@ async def _stream_turn(
                 asyncio.create_task(check_promotion_for_failed_model(current_model))
                 break
 
+            if to_remember:
+                # The model called no tool, so show the card from the person's own words.
+                fact, whole_message = to_remember
+                if whole_message:
+                    yield {"type": "preamble_discard"}
+                    accumulated.clear()
+                note = NOT_SAVED_YET if whole_message else f"\n\n{NOT_SAVED_YET}"
+                accumulated.append(note)
+                yield {"type": "token", "content": note}
+                if not _card_shown:
+                    yield {"type": "confirm_write_memory", "fact": fact}
+
             full_response = "".join(accumulated)
             payload = {
                 "response":      full_response,
@@ -812,7 +842,8 @@ async def _stream_turn(
                 "cache_hit":     False,
                 "fallback_used": fallback_used,
             }
-            if use_cache:
+            # A backup's answer is not kept: it would come back as the first model's own.
+            if use_cache and not fallback_used:
                 try:
                     await set_cached_response(
                         message, payload,
@@ -837,7 +868,7 @@ async def _stream_turn(
             break
 
         else:
-            yield {"type": "error", "message": "Tool loop limit reached"}
+            yield {"type": "error", "message": "This took too many steps to finish. Ask for a smaller part of it."}
             return
 
         if model_done:

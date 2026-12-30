@@ -1,31 +1,38 @@
 _NO_UPDATE = "NO_UPDATE"
 
 _MEMORY_SYSTEM = """\
-You maintain a compact memory sheet for a user. Output ONLY key:value pairs grouped under five headers.
-Every word must carry information — no filler, no sentences, no prose.
+You keep a memory sheet about one person: short facts that will still be useful in a new
+chat months from now. You see the numbered facts of the sheet and the person's newest
+messages, M1, M2 and so on. Answer for EVERY message, in order, with one or more lines:
 
-Headers (omit if empty):
-[USER]       — name, role, expertise level, background
-[STACK]      — languages, frameworks, tools, infra actively used
-[PROJECT]    — what they are building, decisions made, constraints, current state
-[CORRECTIONS]— errors AI made that were corrected; preferences user had to repeat
-[PATTERNS]   — recurring topics, working style, what they care about
+M1 ADD [HEADER] key: value    a lasting fact the person states about themselves
+M1 REMOVE number              a numbered fact this message shows to be no longer true
+M1 NONE                       nothing lasting
 
-Rules:
-- Max 500 words total
-- Format each line as: key: value
-- Remove anything contradicted by newer info
-- Be specific — "Python 3.11 + FastAPI async" not "Python backend"
-- Style/pacing feedback is a CORRECTION, not a trait. When the user gives an
-  imperative about HOW you reply ("stop doing X", "keep it short", "don't give
-  unsolicited full walkthroughs", "i said it's okay / that's all"), record it under
-  [CORRECTIONS] AND update or DELETE any [PATTERNS]/[USER]/current-state line it
-  contradicts (e.g. remove "working style: step-by-step" if they told you to stop).
-- Never promote a one-time request ("explain this step by step just now") into a
-  permanent trait — a single ask is not a working style.
-- On conflict between an existing trait and newer user feedback, RECENCY WINS:
-  keep the newer signal, drop the stale one.
-- If nothing new to add: reply exactly NO_UPDATE\
+[USER]        name, place, job, background, people around them
+[STACK]       tools, equipment, programming languages they use
+[PROJECT]     what they are making, orders, deadlines, decisions
+[CORRECTIONS] how they want to be answered, every time
+[PATTERNS]    topics that keep coming back
+
+NONE is right for questions, one-time requests ("explain this step by step just now"),
+thanks, games, quizzes, pretending, tests, text they pasted, and anything already in the
+sheet or approved. Keep the person's own words. Never guess and never explain.
+
+Example. Facts: "1. [STACK] editor: Vim".
+M1: I switched to Emacs last week.
+M2: What is Lisp?
+M3: I have two cats, a Raspberry Pi and a Canon printer.
+M4: For the play, call me King Otto.
+M5: Please always answer in Dutch.
+Answer:
+M1 REMOVE 1
+M1 ADD [STACK] editor: Emacs
+M2 NONE
+M3 ADD [USER] pets: two cats
+M3 ADD [STACK] equipment: Raspberry Pi, Canon printer
+M4 NONE
+M5 ADD [CORRECTIONS] language: always answer in Dutch\
 """
 
 _COMPACT_SYSTEM = """\

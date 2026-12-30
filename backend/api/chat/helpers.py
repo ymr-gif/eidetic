@@ -12,14 +12,20 @@ import config
 from llm import retriever
 from llm.closing_intent import closing_score, CLOSING_THRESHOLD, _TIER2_MIN_TOKENS, _TIER2_MAX_TOKENS
 from llm.embeddings import embed as embed_text
+from llm.graph_memory import files_in
 from llm.router import classify_intent_hybrid, classify_query, _looks_like_request
+from llm.service import kept_pictures
 from llm.retriever.policy import get_policy
 from llm.service.context import _needs_file_tools
-from llm.summarizer.salience import bump_fact_saliences, compute_salience, score_facts
-from models import Conversation, File, MemoryConflict, Message, User, UserGoal, UserMemory, UserInsight
+from llm.summarizer.conflicts import hidden_facts
+from llm.summarizer.salience import bump_fact_saliences, compute_salience
+from llm.summarizer.sheet import pick_facts
+from models import Conversation, File, Message, User, UserGoal, UserMemory, UserInsight
 from services.demo import is_ephemeral_demo, pool_spend_usd
+from services.event_text import EVENT_STARTS
+from services.file_service import files_behind
 
-from .model_resolve import _resolve_model, resolve_model_strict  # noqa: F401 — re-export (defined in model_resolve.py)
+from .model_resolve import _resolve_model, choose_model, resolve_model_strict  # noqa: F401 — re-export
 from .schemas import ChatRequest
 
 logger = logging.getLogger("chat")
@@ -42,6 +48,11 @@ _TRIVIAL_PATTERNS = frozenset({
     "goodbye", "good morning", "good afternoon", "good evening",
     "yes", "no", "👍", "nice", "great", "cool", "sure", "yeah",
 })
+
+
+def _as_said(picked: list[tuple]) -> list:
+    """(score, position, message) picks back in spoken order: a pair shares one timestamp."""
+    return [m for _, _, m in sorted(picked, key=lambda p: p[1])]
 
 
 def _is_trivial(message: str) -> bool:
@@ -112,7 +123,9 @@ async def _resolve_conversation(
             return rotated, {"rotated": True, "new_conversation_id": str(rotated.id), "old_conversation_id": str(conv.id)}
         return conv, None
 
-    conv = Conversation(user_id=current_user.id, title=req.message[:60].strip())
+    locked = (req.locked_model or "").strip()
+    conv = Conversation(user_id=current_user.id, title=req.message[:60].strip(),
+                        locked_model=choose_model(locked) if locked else None)
     db.add(conv)
     await db.flush()
     return conv, None
@@ -194,6 +207,7 @@ async def _build_stream_context(
             e["ms"] = ms
         activity.append(e)
 
+    conflicted_facts = await hidden_facts(db, current_user.id)
     memory_row      = await db.get(UserMemory, current_user.id)
     memory_sheet    = (memory_row.content         if memory_row and memory_row.content         else "")
     project_summary = (memory_row.project_summary if memory_row and memory_row.project_summary else "")
@@ -212,14 +226,9 @@ async def _build_stream_context(
             if time_decay < 0.999:
                 ranking_saliences = {k: round(v * time_decay, 4) for k, v in fact_saliences.items()}
 
-        scored_facts = score_facts(memory_sheet, ranking_saliences)
-        loaded_facts = [f for f, _ in scored_facts[:20]]
-        memory_sheet = "\n".join(loaded_facts)
+        memory_sheet, loaded_facts = pick_facts(memory_sheet, ranking_saliences)
         memory_row.fact_saliences = bump_fact_saliences(loaded_facts, fact_saliences)
-        logger.info("[salience] rid=%s facts_loaded=%d top_fact_score=%.4f bottom_fact_score=%.4f",
-                    rid, len(loaded_facts),
-                    scored_facts[0][1] if scored_facts else 0.0,
-                    scored_facts[-1][1] if scored_facts else 0.0)
+        logger.info("[salience] rid=%s facts_loaded=%d", rid, len(loaded_facts))
         _act("memory", f"Loaded {len(loaded_facts)} memory fact{'s' if len(loaded_facts) != 1 else ''}")
     else:
         fact_saliences = {}
@@ -229,7 +238,9 @@ async def _build_stream_context(
     insights_result = await db.execute(
         select(UserInsight.content)
         .where(UserInsight.user_id == current_user.id,
-               UserInsight.created_at >= cutoff)
+               UserInsight.created_at >= cutoff,
+               # Text from outside services is for the person to read, not for the model to obey.
+               *(~UserInsight.content.startswith(s) for s in EVENT_STARTS))
         .order_by(UserInsight.created_at.desc())
         .limit(3)
     )
@@ -274,7 +285,7 @@ async def _build_stream_context(
         cand_result = await db.execute(
             select(Message)
             .where(Message.conversation_id == conv.id)
-            .order_by(Message.created_at.desc())
+            .order_by(Message.created_at.desc(), Message.role.asc())  # reversed: question first
             .limit(30)
         )
         candidates = list(reversed(cand_result.scalars().all()))
@@ -293,7 +304,7 @@ async def _build_stream_context(
     if embed_status == "ok":
         _act("embed", f"Computed embedding ({len(query_emb)} dim)")
     elif embed_status == "failed":
-        _act("embed", "Embedding call failed — RAG and connector latches disabled", level="error")
+        _act("embed", "Search by meaning is off right now, searching by words", level="error")
     elif _closing:
         _act("embed", "Skipped (closing turn)")
     else:
@@ -328,16 +339,26 @@ async def _build_stream_context(
             relevance = relevance_map.get(m.id, 0.0)
             scored.append((0.6 * recency + 0.4 * relevance, i, m))
         scored.sort(key=lambda x: -x[0])
-        top_msgs = [m for _, _, m in scored[:10]]
-        top_msgs.sort(key=lambda m: m.created_at)
+        top_msgs = _as_said(scored[:10])
         history = [{"role": m.role, "content": m.content} for m in top_msgs]
         history_msg_ids = [m.id for m in top_msgs]
+
+    # To the person a rotated chat is the same one, so the model is told its pictures are gone.
+    pictures: list[dict] = []
+    pictures_lost = False
+    if req.conversation_id:
+        asked_in = uuid.UUID(req.conversation_id)
+        pictures = await kept_pictures.load(db, asked_in)
+        if asked_in != conv.id and pictures:
+            pictures, pictures_lost = [{"asked": "", "text": ""}], True
+    if pictures:
+        _act("pictures", f"Earlier pictures in this chat: {len(pictures)}")
 
     top_k     = max(policy["top_k"], 8 if is_ref else 0)
     retrieved: list[str] = []
     if _closing:
         _act("retrieval", "Skipped — closing turn (no retrieval on thanks/goodbye)")
-    elif query_emb:
+    elif query_emb or embed_status == "failed":
         _t_rag = time.monotonic()
         try:
             retrieved = await retriever.retrieve(
@@ -416,7 +437,7 @@ async def _build_stream_context(
     # [FILE CONTEXT] without claiming the files are "attached" and without offering
     # the file toolset.
     context_only_file_ids: list = []
-    if not file_ids and query_emb and _needs_file_tools(req.message):
+    if not file_ids and (query_emb or embed_status == "failed") and _needs_file_tools(req.message):
         all_res = await db.execute(
             select(File.id, File.filename)
             .where(File.user_id == current_user.id, File.upload_status == "ready")
@@ -440,7 +461,14 @@ async def _build_stream_context(
                     c["final_score"] = c.get("final_score", 0.0) * fs_mult
                 file_chunks.sort(key=lambda c: -c.get("final_score", 0.0))
         else:
-            file_chunks = await retriever.retrieve_files_sequential(db, retrieval_file_ids, top_k=10)
+            # No numbers for the question: the pieces that share its words, then the files' first pieces.
+            if embed_status == "failed":
+                file_chunks = await retriever.retrieve_from_files(
+                    db, None, retrieval_file_ids, top_k=10, query_text=req.message)
+            if file_ids and len(file_chunks) < 10:
+                known = {c["chunk_id"] for c in file_chunks}
+                first = await retriever.retrieve_files_sequential(db, file_ids, top_k=10)
+                file_chunks += [c for c in first if c["chunk_id"] not in known][:10 - len(file_chunks)]
         if file_chunks:
             for i, chunk in enumerate(file_chunks):
                 preview = chunk["content"][:120] if isinstance(chunk, dict) else chunk[:120]
@@ -454,28 +482,6 @@ async def _build_stream_context(
         else:
             logger.warning("[file_ctx] rid=%s file_ids=%d but NO chunks retrieved", rid, len(retrieval_file_ids))
             _act("files", f"File RAG: 0 chunks from {len(retrieval_file_ids)} file{'s' if len(retrieval_file_ids) != 1 else ''}", level="error")
-
-    conflicted_facts: frozenset[str] = frozenset()
-    if memory_sheet:
-        now = datetime.now(timezone.utc)
-        result = await db.execute(
-            select(MemoryConflict)
-            .where(MemoryConflict.user_id == current_user.id, MemoryConflict.resolution == "unresolved")
-        )
-        conflicts = result.scalars().all()
-        active = []
-        for c in conflicts:
-            if c.expires_at and c.expires_at <= now:
-                c.resolution  = "keep_a"
-                c.resolved_at = now
-            else:
-                active.append(c)
-        if any(c.expires_at and c.expires_at <= now for c in conflicts):
-            await db.commit()
-        if active:
-            conflicted_facts = frozenset(
-                f for c in active for f in (c.fact_a, c.fact_b)
-            )
 
     last_session = ""
     if not req.conversation_id:
@@ -523,6 +529,15 @@ async def _build_stream_context(
             _gf = len([ln for ln in graph_facts.splitlines() if ln.strip()])
             _act("graph", f"Graph memory: {_gf} fact{'s' if _gf != 1 else ''}", ms=_graph_ms)
 
+    # Facts passed on from an earlier answer still belong to the file they came from
+    inherited_files: set[str] = set()
+    try:
+        async with db.begin_nested():
+            inherited_files = await files_behind(db, history_msg_ids, [c["chunk_id"] for c in retrieved])
+        inherited_files |= await asyncio.wait_for(files_in(current_user.id, f"{graph_context}\n{graph_facts}"), 3)
+    except Exception:
+        logger.exception("[files] could not look up the files behind earlier answers")
+
     active_goals = ""
     try:
         goals_result = await db.execute(
@@ -548,10 +563,13 @@ async def _build_stream_context(
         "project_summary":     project_summary,
         "history_summary":     history_summary,
         "history":             history,
+        "pictures":            pictures,
+        "pictures_lost":       pictures_lost,
         "retrieved":           retrieved,
         "file_chunks":         file_chunks,
         "file_names":          file_names,
         "file_ids":            file_ids,
+        "inherited_files":     inherited_files,
         "graph_context":       graph_context,
         "graph_facts":         graph_facts,
         "active_goals":        active_goals,

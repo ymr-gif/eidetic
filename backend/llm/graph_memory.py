@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import re
 from datetime import datetime, timezone
 
 from redis.exceptions import RedisError
@@ -59,6 +60,15 @@ _STOPWORDS = frozenset({
     "which", "will", "would", "could", "should", "does", "into", "than",
 })
 
+_MAX_SEARCH_WORDS = 100
+
+
+def search_words(text: str, skip: frozenset = frozenset()) -> str:
+    """Plain words for a full-text search: ?:(/ and AND, OR, NOT are query syntax and break it."""
+    found = (w for w in re.findall(r"\w+", text.lower()) if len(w) > 2 and w not in skip)
+    return " ".join(list(dict.fromkeys(found))[:_MAX_SEARCH_WORDS])
+
+
 _EXTRACT_PROMPT = (
     "Extract entities and relationships from this conversation exchange.\n"
     "Return ONLY valid JSON:\n"
@@ -68,7 +78,99 @@ _EXTRACT_PROMPT = (
 )
 
 
-async def extract_and_store(user_id: int, message: str, response: str) -> None:
+# Facts learned only from files carry their ids in `files`, so deleting a file removes them.
+# What the person said has no `files` and stays.
+_KEEP_FILES = (
+    "CASE WHEN {old}.files IS NULL OR {new} IS NULL THEN null "
+    "ELSE {old}.files + [f IN {new} WHERE NOT f IN {old}.files] END"
+)
+# For a new fact: an answer whose source is not known must not wipe the mark.
+_ADD_FILES = (
+    "CASE WHEN {old}.files IS NULL OR {new}.said THEN null "
+    "WHEN {new}.files IS NULL THEN {old}.files "
+    "ELSE {old}.files + [f IN {new}.files WHERE NOT f IN {old}.files] END"
+)
+
+
+async def forget_file(user_id: int, file_id: str) -> int:
+    """Remove what the graph learned only from this file. Returns how many links and things went."""
+    driver = get_driver()
+    if not driver:
+        return 0
+    gone = 0
+    async with driver.session() as session:
+        for match, item, alone in (
+            ("(:Entity {user_id: $uid})-[x:RELATED_TO]->(:Entity {user_id: $uid})", "x", "true"),
+            # A thing that still has a link from elsewhere stays.
+            ("(x:Entity {user_id: $uid})", "x", "NOT (x)--()"),
+        ):
+            result = await session.run(
+                f"MATCH {match} WHERE $fid IN {item}.files AND size({item}.files) = 1 AND {alone} "
+                f"DELETE {item} RETURN count(*) AS cnt",
+                uid=user_id, fid=file_id,
+            )
+            record = await result.single()
+            gone += record["cnt"] if record else 0
+            await session.run(
+                f"MATCH {match} WHERE $fid IN {item}.files "
+                f"SET {item}.files = [f IN {item}.files WHERE f <> $fid]",
+                uid=user_id, fid=file_id,
+            )
+    await _cache_del_user(user_id)
+    return gone
+
+
+async def forget_missing_files() -> int:
+    """Finish what `forget_file` could not, e.g. because the graph was down when a file was deleted."""
+    driver = get_driver()
+    if not driver:
+        return 0
+    async with driver.session() as session:
+        result = await session.run(
+            "MATCH (x:Entity) WHERE x.files IS NOT NULL UNWIND x.files AS fid "
+            "RETURN x.user_id AS uid, fid "
+            "UNION MATCH (a:Entity)-[x:RELATED_TO]->() WHERE x.files IS NOT NULL UNWIND x.files AS fid "
+            "RETURN a.user_id AS uid, fid"
+        )
+        marks = [(r["uid"], r["fid"]) for r in await result.data()]
+    if not marks:
+        return 0
+    there = set(await _still_there(list({fid for _, fid in marks})))
+    late  = [(uid, fid) for uid, fid in marks if fid not in there]
+    for uid, fid in late:
+        await forget_file(uid, fid)
+    if late:
+        logger.info("[graph] forgot %d deleted file(s) late", len(late))
+    return len(late)
+
+
+async def files_in(user_id: int, facts: str) -> set[str]:
+    """Ids of the files that the graph facts in this text were learned from."""
+    driver = get_driver()
+    if not driver or not facts:
+        return set()
+    async with driver.session() as session:
+        result = await session.run(
+            "MATCH (x:Entity {user_id: $uid}) WHERE x.files IS NOT NULL AND $facts CONTAINS x.name "
+            "UNWIND x.files AS fid RETURN fid "
+            "UNION MATCH (a:Entity {user_id: $uid})-[x:RELATED_TO]->(b:Entity) "
+            "WHERE x.files IS NOT NULL AND $facts CONTAINS a.name AND $facts CONTAINS b.name "
+            "UNWIND x.files AS fid RETURN fid",
+            uid=user_id, facts=facts,
+        )
+        return {r["fid"] for r in await result.data()}
+
+
+async def _still_there(files: list[str]) -> list[str]:
+    from sqlalchemy import select
+    from core.db import AsyncSessionLocal
+    from models import File
+    async with AsyncSessionLocal() as db:
+        return [str(i) for i in (await db.execute(select(File.id).where(File.id.in_(files)))).scalars()]
+
+
+async def extract_and_store(user_id: int, message: str, response: str, files: list[str] | None = None) -> None:
+    """`files`: ids of the files the answer was read from."""
     driver = get_driver()
     if not driver:
         return
@@ -111,7 +213,19 @@ async def extract_and_store(user_id: int, message: str, response: str) -> None:
 
         entity_batch = entity_batch[:_MAX_ENTITIES_PER_CALL]
 
+        if files:
+            there = await _still_there(files)
+            if len(there) < len(files):  # deleted while the facts were being read out: keep only what the person said
+                entity_batch = [e for e in entity_batch if e["name"].lower() in message.lower()]
+                relations    = []
+
+        said = message.lower()
+        for e in entity_batch:
+            e["said"]  = e["name"].lower() in said
+            e["files"] = None if e["said"] else files or None
+
         valid_names = {e["name"] for e in entity_batch}
+        own_names   = {e["name"] for e in entity_batch if e["said"]}
         rel_batch = [
             {
                 "src":   (r.get("from") or "").strip(),
@@ -122,6 +236,9 @@ async def extract_and_store(user_id: int, message: str, response: str) -> None:
             if (r.get("from") or "").strip() in valid_names
             and (r.get("to") or "").strip() in valid_names
         ][:_MAX_RELS_PER_CALL]
+        for r in rel_batch:
+            r["said"]  = {r["src"], r["dst"]} <= own_names
+            r["files"] = None if r["said"] else files or None
 
         if USE_REDIS:
             try:
@@ -151,6 +268,8 @@ async def extract_and_store(user_id: int, message: str, response: str) -> None:
                 await session.run(
                     "UNWIND $batch AS e "
                     "MERGE (n:Entity {user_id: $uid, name: e.name}) "
+                    "ON CREATE SET n.files = e.files "
+                    f"ON MATCH SET n.files = {_ADD_FILES.format(old='n', new='e')} "
                     "SET n.type = CASE WHEN e.type <> 'OTHER' THEN e.type ELSE n.type END, "
                     "    n.updated_at = $ts",
                     batch=entity_batch, uid=user_id, ts=now,
@@ -163,6 +282,8 @@ async def extract_and_store(user_id: int, message: str, response: str) -> None:
                     "MATCH (a:Entity {user_id: $uid, name: r.src}), "
                     "      (b:Entity {user_id: $uid, name: r.dst}) "
                     "MERGE (a)-[rel:RELATED_TO {type: r.rtype}]->(b) "
+                    "ON CREATE SET rel.files = r.files "
+                    f"ON MATCH SET rel.files = {_ADD_FILES.format(old='rel', new='r')} "
                     "SET rel.updated_at = $ts",
                     batch=rel_batch, uid=user_id, ts=now,
                 )
@@ -173,6 +294,9 @@ async def extract_and_store(user_id: int, message: str, response: str) -> None:
         logger.debug("[graph] LLM returned non-JSON, skipping")
     except Exception:
         logger.exception("[graph] extract_and_store failed user=%d", user_id)
+
+
+_MERGE_FILES = f"ON CREATE SET k.files = r.files ON MATCH SET k.files = {_KEEP_FILES.format(old='k', new='r.files')} "
 
 
 async def merge_duplicate_entities(user_id: int) -> int:
@@ -231,20 +355,21 @@ async def merge_duplicate_entities(user_id: int) -> int:
                 await session.run(
                     "MATCH (dup:Entity {user_id: $uid, name: $del_name})-[r:RELATED_TO]->(target:Entity {user_id: $uid}) "
                     "MATCH (keep:Entity {user_id: $uid, name: $keep_name}) "
-                    "MERGE (keep)-[:RELATED_TO {type: r.type}]->(target) "
+                    "MERGE (keep)-[k:RELATED_TO {type: r.type}]->(target) " + _MERGE_FILES +
                     "DELETE r",
                     uid=user_id, keep_name=keep_name, del_name=del_name,
                 )
                 await session.run(
                     "MATCH (source:Entity {user_id: $uid})-[r:RELATED_TO]->(dup:Entity {user_id: $uid, name: $del_name}) "
                     "MATCH (keep:Entity {user_id: $uid, name: $keep_name}) "
-                    "MERGE (source)-[:RELATED_TO {type: r.type}]->(keep) "
+                    "MERGE (source)-[k:RELATED_TO {type: r.type}]->(keep) " + _MERGE_FILES +
                     "DELETE r",
                     uid=user_id, keep_name=keep_name, del_name=del_name,
                 )
                 await session.run(
-                    "MATCH (n:Entity {user_id: $uid, name: $del_name}) DETACH DELETE n",
-                    uid=user_id, del_name=del_name,
+                    "MATCH (n:Entity {user_id: $uid, name: $del_name}), (k:Entity {user_id: $uid, name: $keep_name}) "
+                    f"SET k.files = {_KEEP_FILES.format(old='k', new='n.files')} DETACH DELETE n",
+                    uid=user_id, del_name=del_name, keep_name=keep_name,
                 )
             merged += len(to_delete)
 
@@ -285,20 +410,21 @@ async def merge_duplicate_entities(user_id: int) -> int:
                 await session.run(
                     "MATCH (dup:Entity {user_id: $uid, name: $del_name})-[r:RELATED_TO]->(target:Entity {user_id: $uid}) "
                     "MATCH (keep:Entity {user_id: $uid, name: $keep_name}) "
-                    "MERGE (keep)-[:RELATED_TO {type: r.type}]->(target) "
+                    "MERGE (keep)-[k:RELATED_TO {type: r.type}]->(target) " + _MERGE_FILES +
                     "DELETE r",
                     uid=user_id, keep_name=keep_name, del_name=del_name,
                 )
                 await session.run(
                     "MATCH (source:Entity {user_id: $uid})-[r:RELATED_TO]->(dup:Entity {user_id: $uid, name: $del_name}) "
                     "MATCH (keep:Entity {user_id: $uid, name: $keep_name}) "
-                    "MERGE (source)-[:RELATED_TO {type: r.type}]->(keep) "
+                    "MERGE (source)-[k:RELATED_TO {type: r.type}]->(keep) " + _MERGE_FILES +
                     "DELETE r",
                     uid=user_id, keep_name=keep_name, del_name=del_name,
                 )
                 await session.run(
-                    "MATCH (n:Entity {user_id: $uid, name: $del_name}) DETACH DELETE n",
-                    uid=user_id, del_name=del_name,
+                    "MATCH (n:Entity {user_id: $uid, name: $del_name}), (k:Entity {user_id: $uid, name: $keep_name}) "
+                    f"SET k.files = {_KEEP_FILES.format(old='k', new='n.files')} DETACH DELETE n",
+                    uid=user_id, del_name=del_name, keep_name=keep_name,
                 )
             merged += len(to_delete)
 
@@ -313,16 +439,14 @@ async def query_context(user_id: int, query_text: str, limit: int = 50, min_scor
     if not driver:
         return ""
 
-    words = [w for w in query_text.split() if len(w) > 2]
-    if not words:
+    ft_query = search_words(query_text)
+    if not ft_query:
         return ""
 
     cache_key = _cache_key(user_id, f"ctx:{query_text}:{limit}:{min_score}")
     cached = await _cache_get(cache_key)
     if cached is not None:
         return cached
-
-    ft_query = " ".join(words)
 
     try:
         async with driver.session() as session:
@@ -367,16 +491,14 @@ async def query_by_keywords(user_id: int, query_text: str, limit: int = 30) -> s
     if not driver:
         return ""
 
-    words = [w for w in query_text.split() if len(w) > 2 and w.lower() not in _STOPWORDS]
-    if not words:
+    ft_query = search_words(query_text, _STOPWORDS)
+    if not ft_query:
         return ""
 
     cache_key = _cache_key(user_id, f"kw:{query_text}:{limit}")
     cached = await _cache_get(cache_key)
     if cached is not None:
         return cached
-
-    ft_query = " ".join(words)
 
     try:
         async with driver.session() as session:

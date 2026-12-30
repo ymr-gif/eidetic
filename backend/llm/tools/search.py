@@ -21,9 +21,7 @@ async def _search_in_file(
     if not f or f.user_id != user_id:
         return "Error: file not found or access denied."
     query_emb = await embed(query, input_type="query")
-    if not query_emb:
-        return "Error: could not embed query (embedding API unavailable)."
-    chunks = await retrieve_from_files(db, query_emb, [file_id], top_k=10)
+    chunks = await retrieve_from_files(db, query_emb, [file_id], top_k=10, query_text=query)
     if not chunks:
         return "No matching content found in this file."
     logger.info("[tools] search_in_file file_id=%s query=%r chunks=%d", file_id, query[:50], len(chunks))
@@ -44,11 +42,11 @@ async def _search_across_files(db: AsyncSession, conv_id: uuid.UUID, query: str,
     if not file_ids:
         return "No files available."
     query_emb = await embed(query, input_type="query")
-    if not query_emb:
-        return "Error: could not embed query (embedding API unavailable)."
-    chunks = await retrieve_from_files(db, query_emb, file_ids, top_k=10)
+    chunks = await retrieve_from_files(db, query_emb, file_ids, top_k=10, query_text=query)
     if not chunks:
         return "No matching content found across attached files."
+    # read by api/chat/stream.py: which files the answer comes from
+    db.info.setdefault("files_searched", set()).update(str(c["source_id"]) for c in chunks)
     logger.info("[tools] search_across_files conv=%s query=%r chunks=%d", conv_id, query[:50], len(chunks))
     body = "\n\n---\n\n".join(c["content"] for c in chunks)
     return f"{body}\n\n[{len(chunks)} chunk(s) matched across {len(file_ids)} file(s). Use read_file for full file content.]"

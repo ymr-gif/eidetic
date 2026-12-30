@@ -6,11 +6,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import MODELS
 from core.db import AsyncSessionLocal
-from models import Conversation, UserMemory, UserMemoryVersion
+from models import Conversation, UserMemory
 from llm.nim import call
 from llm.model_extras import apply_request_extras
 from core.locks import user_write_lock
 from .prompts import _NO_UPDATE, _PROJECT_SYSTEM
+from .sheet import model_sheet, new_version
 
 logger = logging.getLogger("summarizer")
 
@@ -77,33 +78,21 @@ Update the project state. Reply with the full updated state or {_NO_UPDATE}.\
         logger.warning("[summarizer] project summary failed user_id=%s", user_id)
         return
 
-    updated = (result.get("content") or "").strip()
-    if not updated or updated == _NO_UPDATE:
+    updated = model_sheet(result.get("content"), 300)
+    if not updated:
         return
 
-    words = updated.split()
-    if len(words) > 300:
-        updated = " ".join(words[:300])
-
-    now = datetime.now(timezone.utc)
-
+    # The person may have changed the sheet while the model was thinking.
+    row = await db.get(UserMemory, user_id, with_for_update=True, populate_existing=True)
     if row:
-        db.add(UserMemoryVersion(
-            user_id         = user_id,
-            version         = row.version,
-            content         = row.content         or "",
-            project_summary = row.project_summary or "",
-        ))
-        row.project_summary = updated
-        row.version        += 1
-        row.updated_at      = now
+        new_version(db, row, project_summary=updated)
     else:
         db.add(UserMemory(
             user_id         = user_id,
             content         = "",
             project_summary = updated,
             version         = 1,
-            updated_at      = now,
+            updated_at      = datetime.now(timezone.utc),
         ))
 
     await db.commit()

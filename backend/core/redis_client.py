@@ -14,6 +14,10 @@ def _create_redis() -> Redis:
         REDIS_URL,
         decode_responses=True,
         health_check_interval=30,  # keeps connection alive
+        # Without these a Redis that accepts nothing hangs every request that
+        # touches it. The longest blocking read (metrics worker) is 2s.
+        socket_connect_timeout=2,
+        socket_timeout=5,
     )
 
 

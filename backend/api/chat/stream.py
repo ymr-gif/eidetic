@@ -1,6 +1,7 @@
 import asyncio
 import json as _json
 import logging
+import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
@@ -23,7 +24,9 @@ from observability.token_metrics import record_tokens
 from rate_limiter import limit, check_model_rate
 
 from llm.service.chain import chosen_down_event
+from llm.service.compare import NO_ANSWER
 from llm.service.content_filter import compress_tool_dumps
+from llm.service.context import _needs_memory_tool
 from llm.summarizer.history import compress_history
 from llm.summarizer.memory import update_memory
 from llm.summarizer.project import update_project_summary
@@ -93,10 +96,24 @@ def _build_provenance(ctx: dict) -> list[dict]:
     return provenance
 
 
-def _build_render_meta(ctx: dict, provenance: list[dict]) -> dict:
+def _files_read(ctx: dict, tool_file_ids: set[str]) -> list[str]:
+    """Ids of the files this answer was read from, also through earlier answers."""
+    found = {str(c["source_id"]) for c in ctx.get("file_chunks", []) if c.get("source_id") is not None}
+    found |= ctx.get("inherited_files") or set()
+    for fid in tool_file_ids:  # written by the model, so not always an id
+        try:
+            found.add(str(uuid.UUID(fid)))
+        except ValueError:
+            pass
+    return sorted(found)
+
+
+def _build_render_meta(ctx: dict, provenance: list[dict], files_read: list[str] | None = None) -> dict:
     """Grounding badge payload persisted on the message so badges survive the
     post-send refetch + reload + history (not just the live SSE)."""
     return {
+        # lets a deleted file take along what was remembered from it (services/file_service.py)
+        **({"files_read": files_read} if files_read else {}),
         "grounding":  _compute_grounding(provenance, ctx.get("retrieval_top_k", 5)),
         "query_type": ctx.get("policy_used", ""),
         "src_count":  len(provenance),
@@ -104,6 +121,42 @@ def _build_render_meta(ctx: dict, provenance: list[dict]) -> dict:
         # same rationale as the grounding badge (render_meta JSONB, migration 044)
         "provenance": provenance,
     }
+
+
+async def _record_compare_usage(user_id: int, prompt_text: str, replies: dict, usage: dict) -> None:
+    async with AsyncSessionLocal() as db:
+        for model in replies.keys() | usage.keys():
+            await record_stateless_usage(
+                db, user_id, endpoint="/chat/stream compare", model=model,
+                prompt_text=prompt_text, response_text=replies.get(model, ""), usage=usage.get(model),
+            )
+
+
+LEFT_EARLY = "Comparing stopped before all models were done."
+
+
+def _compare_message(conv_id: uuid.UUID, cards: list[dict], replies: dict, problems: dict,
+                     finished: bool = True, files_read: list[str] | None = None) -> Message:
+    """All compared models in one saved answer; render_meta redraws the cards.
+    Its cost is in the ledger."""
+    saved = [{"id": c["id"], "label": c["label"], "text": replies.get(c["id"], "").strip(),
+              "error": problems.get(c["id"]) or ("" if finished else LEFT_EARLY)} for c in cards]
+    for card in saved:
+        if not card["text"] and not card["error"]:
+            card["error"] = NO_ANSWER
+    content = "\n\n".join(f"**{c['label']}:**\n\n{c['text'] or c['error']}" for c in saved)
+    return Message(conversation_id=conv_id, role="assistant", content=content, model="compare",
+                   render_meta={"compare": saved, **({"files_read": files_read} if files_read else {})})
+
+
+async def _save_compare(conv_id: uuid.UUID, cards: list[dict], replies: dict, problems: dict,
+                        finished: bool = True, files_read: list[str] | None = None) -> None:
+    try:
+        async with AsyncSessionLocal() as db:
+            db.add(_compare_message(conv_id, cards, replies, problems, finished, files_read))
+            await db.commit()
+    except Exception:  # for example the chat was deleted meanwhile
+        logger.exception("[chat/stream] compare answers not saved")
 
 
 _saving: set[asyncio.Task] = set()  # keeps the writes alive until they finish
@@ -124,6 +177,7 @@ async def _record_model_calls(user_id: int, calls: list[dict]) -> None:
                 db, user_id, endpoint="/chat/stream", model=call["model"],
                 prompt_text=call["prompt"], response_text="".join(call["text"]), usage=call["usage"],
             )
+
 
 @router.post("/chat/stream")
 async def chat_stream(
@@ -186,17 +240,54 @@ async def chat_stream(
         # bad id names itself in the error rather than a generic length/type msg.
         compare_ids = resolve_compare_models(req.compare_models)
 
+        prompt_text = "\n".join(str(m.get("content") or "") for m in common) + req.message
+        files_read  = _files_read(ctx, db.info.get("files_searched", set()))
+
+        db.add(Message(conversation_id=conv.id, role="user", content=req.message, render_meta=said or None))
+        conv.updated_at = datetime.now(timezone.utc)
+        await db.commit()
+        conv_id, user_id = conv.id, current_user.id  # read now: the rows can be gone once the reader leaves
+
         async def compare_generator():
+            replies: dict[str, str]  = {}
+            usage:   dict[str, dict] = {}
+            cards:   list[dict]      = []
+            problems: dict[str, str] = {}
+
+            async def keep(finished: bool):
+                if cards:
+                    await _save_compare(conv_id, cards, replies, problems, finished, files_read)
+                # Every model that answered counts toward spend, even if the page was closed half way.
+                try:
+                    await _record_compare_usage(user_id, prompt_text, replies, usage)
+                except Exception:  # the answers are on screen already, so they stay
+                    logger.exception("[chat/stream] compare spend not counted rid=%s", rid)
+
+            kept = None
             try:
                 async for event in service.compare_streams(req.message, common, model_params, rid, models=compare_ids):
-                    if event.get("type") == "done":
-                        event["conversation_id"] = str(conv.id)
+                    if event["type"] == "usage":
+                        usage[event["model"]] = event["usage"]
+                        continue
+                    if event["type"] == "compare_start":
+                        cards = event["models"]
+                    if event["type"] == "compare_error":
+                        problems[event["model"]] = event["message"]
+                    if event["type"] == "token":
+                        replies[event["model"]] = replies.get(event["model"], "") + event["content"]
+                    if event["type"] == "done":
+                        # Saved before the page hears "done", so a reload right then finds it.
+                        kept = _in_background(keep(True))
+                        await asyncio.shield(kept)
+                        event["conversation_id"] = str(conv_id)
                     yield f"data: {_json.dumps(event)}\n\n"
             except Exception:
                 logger.exception("[chat/stream] compare failed rid=%s", rid)
                 yield f"data: {_json.dumps({'type': 'error', 'message': 'Compare failed'})}\n\n"
             finally:
                 metrics.record_request_end(start=t_cmp, model="compare", status="success")
+                if kept is None:
+                    await asyncio.shield(_in_background(keep(False)))
 
         return StreamingResponse(
             compare_generator(),
@@ -220,6 +311,7 @@ async def chat_stream(
         accumulated    = []
         pending_question = ""
         tools_in_turn  = []
+        tool_file_ids: set[str] = set()
         turn_recorded  = False
         model_calls: list[dict] = []
         cost_saved     = False   # the last call's cost is on the saved answer
@@ -300,6 +392,8 @@ async def chat_stream(
                 elif event["type"] in ("tool_call", "tool_result", "ask_user", "confirm_write_memory", "confirm_calendar_write"):
                     if event["type"] == "tool_call":
                         tools_in_turn.append(event.get("name", ""))
+                        if event.get("name") in ("read_file", "search_in_file"):
+                            tool_file_ids.add(str((event.get("args") or {}).get("file_id", "")))
                     if event["type"] == "ask_user":
                         pending_question = event.get("question", "")
                     yield f"data: {_json.dumps(event)}\n\n"
@@ -319,7 +413,8 @@ async def chat_stream(
                     # persist, so render_meta is stored on the message and reused
                     # for the done event (no double compute).
                     provenance  = _build_provenance(ctx)
-                    render_meta = _build_render_meta(ctx, provenance)
+                    files_read  = _files_read(ctx, tool_file_ids | db.info.get("files_searched", set()))
+                    render_meta = _build_render_meta(ctx, provenance, files_read)
 
                     try:
                         pt, ct, tt, cost = _calculate_tokens_and_cost(event, ctx, req, full_response, model_used)
@@ -348,14 +443,15 @@ async def chat_stream(
                         else:
                             asyncio.create_task(_embed_exchange(asst_msg.id, conv.id, req.message, full_response))
                             from llm.graph_memory import extract_and_store as _graph_extract
-                            asyncio.create_task(_graph_extract(current_user.id, req.message, full_response))
+                            asyncio.create_task(_graph_extract(current_user.id, req.message, full_response, files_read))
 
                         cnt       = await db.execute(select(func.count()).select_from(Message).where(Message.conversation_id == conv.id))
                         all_count = cnt.scalar_one()
-                        asst_cnt  = await db.execute(select(func.count()).select_from(Message).where(Message.conversation_id == conv.id, Message.role == "assistant"))
+                        # Over all chats: most people start a new one long before ten replies
+                        asst_cnt  = await db.execute(select(func.count()).select_from(Message).join(Conversation, Message.conversation_id == Conversation.id).where(Conversation.user_id == current_user.id, Message.role == "assistant"))
 
                         if all_count == 2:
-                            asyncio.create_task(_auto_title(conv.id, req.message, full_response))
+                            asyncio.create_task(_auto_title(conv.id, req.message))
                         asst_count = asst_cnt.scalar_one()
 
                         ctx_tokens = _estimate_tokens(
@@ -366,8 +462,7 @@ async def chat_stream(
                             if ctx_tokens > 4000 or (all_count > 10 and all_count % 15 == 0):
                                 asyncio.create_task(compress_history(conv.id))
                                 asyncio.create_task(update_project_summary(current_user.id))
-                            if ctx_tokens > 3000 or asst_count % 10 == 0:
-                                asyncio.create_task(update_memory(current_user.id, conv.id))
+                            asyncio.create_task(update_memory(current_user.id, 3 if ctx_tokens > 3000 else 10))
 
                         # Enqueue background insight every 10 assistant messages
                         if asst_count % 10 == 0:

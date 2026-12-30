@@ -68,7 +68,10 @@ async def restore_file_version(
         vid = uuid.UUID(version_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="Not found")
-    content = await restore_version(db, current_user.id, fid, vid)
+    try:
+        content = await restore_version(db, current_user.id, fid, vid)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e).removeprefix("Error: "))
     if content is None:
         raise HTTPException(status_code=404, detail="Not found")
     return {"ok": True, "size_chars": len(content)}

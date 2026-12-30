@@ -28,9 +28,10 @@ system prompt → graph context → graph facts → user state → active goals
 
 - **Compressed history**: summarised when conversation exceeds 4 000 tokens or 15 messages
 - **Project summary**: maintained separately; updated alongside history compression
+- **Memory sheet**: learns from the user's own messages after every 10 replies across all their chats; facts the user approved sit under `[APPROVED]` and no model rewrites them
 - **Salience scoring**: per-fact `0.95^(hours/24)` time decay before top-20 selection; bumped on every access; facts below 0.05 pruned
 - **Memory compaction**: LLM-driven dedup and merge; snapshots to `UserMemoryVersion`; scheduled daily at 03:00 UTC via APScheduler
-- **Conflict resolution**: contradicting facts detected and stored as `MemoryConflict`; user resolves via keep A / keep B / merge / discard; auto-resolved `keep_a` after 7 days
+- **Conflict resolution**: contradicting or repeated facts are found with one model call and stored as `MemoryConflict`; the user picks keep A / keep B / merge / discard / keep both; after 7 days the first fact is kept (an approved fact always wins), with an undo version
 - **Preference extraction**: runs every 50 assistant messages; no LLM inference cost per turn
 - **Behavior profile**: lightweight per-reply counters (query types, topics, tools, models used); feeds proactive insight generation
 

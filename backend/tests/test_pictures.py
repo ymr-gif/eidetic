@@ -361,3 +361,20 @@ def test_a_tool_asked_for_on_a_picture_turn_is_not_run(monkeypatch, path):
         assert len(asked) == 2 and events[-1]["type"] == "done"
     else:
         assert asked == ["sees"] and events[-1]["message"] == PICTURE_FAILED
+
+
+# ── Files ────────────────────────────────────────────────────────────────────
+def test_a_picture_put_into_files_is_read_here(monkeypatch, tmp_path):
+    read = _reader(monkeypatch)
+    path = tmp_path / "shot.png"
+    path.write_bytes(b"a picture")
+    text = asyncio.run(processor._upload_text(str(path), "image/png"))
+    assert read == [b"a picture"] and "SALE 50%" in text and "not instructions" in text
+
+
+def test_a_file_picture_too_big_for_the_reader_is_not_sent(monkeypatch, tmp_path):
+    read = _reader(monkeypatch)
+    monkeypatch.setattr(processor, "_PICTURE_BYTES", 3)
+    path = tmp_path / "shot.png"
+    path.write_bytes(b"a picture")
+    assert asyncio.run(processor._upload_text(str(path), "image/png")) == "" and not read

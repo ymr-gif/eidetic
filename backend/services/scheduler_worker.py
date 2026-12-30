@@ -21,12 +21,14 @@ from llm.catalog.promotion import effective_role_model
 from core.db import AsyncSessionLocal, init_db
 from core.logger import setup_logging
 from core.neo4j_client import close_neo4j, init_neo4j
+from llm.graph_memory import forget_missing_files
 from llm.nim import call as nim_call
 from llm.model_extras import apply_request_extras
 from llm.service.chain import auto_chain, with_pick
 from models import File as FileModel, ScheduledPrompt, ScheduledPromptRun, User, UserGoal, UserInsight, UserMemory, UserMemoryVersion
 from services.cron_times import CronTimes, next_time
 from services.processor import process_file_async
+from services.re_embed import fill_missing_embeddings
 from storage.storage_manager import StorageManager
 
 setup_logging()
@@ -88,7 +90,6 @@ async def execute_scheduled_prompt(
             else:
                 raise RuntimeError(result.get("error") or "The model gave an empty answer")
 
-            content  = result["content"]
             ts       = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
             filename = f"{s.name}_{ts}.txt".replace(" ", "_")
 
@@ -151,7 +152,7 @@ async def _fire(schedule_id: uuid.UUID) -> None:
         await db.commit()
         run_id = run.id
 
-    asyncio.create_task(execute_scheduled_prompt(schedule_id, run_id))
+    await execute_scheduled_prompt(schedule_id, run_id)
 
 
 async def sync_schedules(scheduler: AsyncIOScheduler) -> None:
@@ -199,7 +200,7 @@ async def sync_schedules(scheduler: AsyncIOScheduler) -> None:
                 if sid in existing:
                     scheduler.remove_job(sid)
 
-    logger.info("[scheduler] synced — active=%d scheduled=%d", len(schedules), len(scheduler.get_jobs()))
+    logger.debug("[scheduler] synced — active=%d scheduled=%d", len(schedules), len(scheduler.get_jobs()))
 
 
 async def run_memory_compaction() -> None:
@@ -326,7 +327,7 @@ async def run_catalog_scan(trigger: str = "cron") -> None:
     await run_scan(trigger=trigger, kind=kind)
 
 
-async def run_backup() -> None:
+async def run_backup() -> bool:
     """pg_dump the database directly to a gzip in the shared backups volume.
 
     Runs inside the scheduler container (no docker CLI available), so it dumps the
@@ -335,11 +336,11 @@ async def run_backup() -> None:
     (`POSTGRES_BACKUP_HOST`, default `postgres`) — pgBouncer's transaction pooling can't
     serve pg_dump.
     """
-    from urllib.parse import urlparse
+    from urllib.parse import unquote, urlparse
 
     parsed = urlparse(DATABASE_URL.replace("+asyncpg", ""))
-    user   = parsed.username or os.getenv("POSTGRES_USER", "scylla")
-    pw     = parsed.password or os.getenv("POSTGRES_PASSWORD", "scylla")
+    user   = unquote(parsed.username or "") or os.getenv("POSTGRES_USER", "scylla")
+    pw     = unquote(parsed.password or "") or os.getenv("POSTGRES_PASSWORD", "scylla")
     dbname = (parsed.path or "/nimrouter").lstrip("/")
     host   = os.getenv("POSTGRES_BACKUP_HOST", "postgres")
     port   = os.getenv("POSTGRES_BACKUP_PORT", "5432")
@@ -347,31 +348,37 @@ async def run_backup() -> None:
 
     backup_dir = Path(__file__).resolve().parent.parent / "storage" / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
-    out = backup_dir / f"{dbname}_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}.sql.gz"
+    out  = backup_dir / f"{dbname}_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}.sql.gz"
+    part = out.with_suffix(".part")  # only a finished dump gets the real name
 
     logger.info("[backup] starting — %s", out)
     try:
-        env = {**os.environ, "PGPASSWORD": pw}
-        proc = await asyncio.create_subprocess_shell(
-            f'pg_dump -h {host} -p {port} -U {user} {dbname} | gzip > "{out}"',
-            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        # pg_dump compresses by itself: behind a pipe to gzip its failure would go unseen
+        proc = await asyncio.create_subprocess_exec(
+            "pg_dump", "-h", host, "-p", port, "-U", user, "--compress=6", "-f", str(part), dbname,
+            env={**os.environ, "PGPASSWORD": pw}, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         )
         _, stderr = await proc.communicate()
-        if proc.returncode == 0 and out.exists() and out.stat().st_size > 0:
-            logger.info("[backup] success — %s (%d bytes)", out.name, out.stat().st_size)
-            # prune dumps older than keep_days
-            cutoff = datetime.now(timezone.utc).timestamp() - keep_days * 86400
-            pruned = 0
-            for f in backup_dir.glob(f"{dbname}_*.sql.gz"):
-                if f.stat().st_mtime < cutoff:
-                    f.unlink(missing_ok=True)
-                    pruned += 1
-            logger.info("[backup] pruned %d old backup(s)", pruned)
-        else:
-            out.unlink(missing_ok=True)
-            logger.warning("[backup] failed (rc=%s) — %s", proc.returncode, stderr.decode().strip()[:300])
-    except Exception as e:
-        logger.exception("[backup] exception — %s", e)
+        if proc.returncode != 0:
+            logger.error("[backup] FAILED (rc=%s), no backup was made — %s",
+                         proc.returncode, stderr.decode(errors="replace").strip()[:300])
+            return False
+        part.replace(out)
+        logger.info("[backup] success — %s (%d bytes)", out.name, out.stat().st_size)
+        # prune dumps older than keep_days
+        cutoff = datetime.now(timezone.utc).timestamp() - keep_days * 86400
+        pruned = 0
+        for f in backup_dir.glob(f"{dbname}_*.sql.gz"):
+            if f.stat().st_mtime < cutoff:
+                f.unlink(missing_ok=True)
+                pruned += 1
+        logger.info("[backup] pruned %d old backup(s)", pruned)
+        return True
+    except Exception:
+        logger.exception("[backup] FAILED, no backup was made")
+        return False
+    finally:
+        part.unlink(missing_ok=True)
 
 
 async def main() -> None:
@@ -393,14 +400,20 @@ async def main() -> None:
     # event loop. A `lambda: asyncio.create_task(...)` wrapper runs in the executor
     # thread with no running loop → RuntimeError("no running event loop").
 
-    # Re-sync every 5 minutes to pick up new/modified/deleted schedules
+    # Every minute, or a schedule made a few minutes before its time would miss it
     scheduler.add_job(
         sync_schedules,
         "interval",
-        minutes = 5,
+        minutes = 1,
         args    = [scheduler],
         id      = "__sync__",
     )
+
+    # Files and chats saved while the search model was down
+    scheduler.add_job(fill_missing_embeddings, "interval", minutes=10, id="__fill_embeddings__")
+
+    # What the graph still knows from deleted files, if it was down when they were deleted
+    scheduler.add_job(forget_missing_files, "interval", minutes=10, id="__forget_files__")
 
     # Daily memory compaction at 3 AM UTC
     scheduler.add_job(

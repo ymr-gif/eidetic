@@ -194,3 +194,19 @@ async def test_notify_pref_off_skips_email(mock_redis):
         with patch("services.notification._send_email_notification", new_callable=AsyncMock) as mock_send:
             await notify(1, "digest", "Test", "Body")
             mock_send.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mail_server, mails", [("smtp.test.com", 1), ("", 0)])
+async def test_admins_are_mailed_when_a_model_stops(monkeypatch, mail_server, mails):
+    from services import notification
+
+    monkeypatch.setattr(config, "USE_REDIS", False)
+    monkeypatch.setattr(config, "SMTP_HOST", mail_server)
+    monkeypatch.setattr(notification, "AsyncSessionLocal", MagicMock())
+    prefs = MagicMock(email_digest=False, email_scheduled=False, email_insights=False, push_enabled=False)
+    monkeypatch.setattr(notification, "_load_prefs", AsyncMock(return_value=prefs))
+    monkeypatch.setattr(notification, "_send_email_notification", AsyncMock())
+
+    await notification.notify(1, "model_stopped", "A model stopped answering", "Body")
+    assert notification._send_email_notification.await_count == mails

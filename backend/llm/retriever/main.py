@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import Conversation, ConversationFile, File as FileModel, FileChunk, MessageEmbedding
 from .fusion import _RRF_K, _weighted_merge, _rrf_merge
-from .queries import _bm25_file_chunks, _bm25_message_embeddings
+from .queries import _bm25_file_chunks, _bm25_message_embeddings, files_by_words, messages_by_words
 
 logger = logging.getLogger("retriever")
 
@@ -42,7 +42,7 @@ def is_reference_query(text_: str) -> bool:
 
 async def retrieve(
     db:              AsyncSession,
-    query_embedding: list[float],
+    query_embedding: list[float] | None,
     conversation_id: uuid.UUID,
     top_k:           int = 3,
     query_text:      str = "",
@@ -64,12 +64,16 @@ async def retrieve(
 
     _fusion = fusion_mode
     try:
+        if query_embedding is None:
+            rows = await messages_by_words(db, _where, query_text, top_k)
+            found = _rrf_merge([], [r[:3] for r in rows], top_k)
+            return (found, []) if debug else found
         vec_result = await db.execute(
             select(
                 MessageEmbedding.id, MessageEmbedding.conversation_id, MessageEmbedding.content_snippet,
                 (1.0 - MessageEmbedding.embedding.cosine_distance(query_embedding)).label("sim")
             )
-            .where(*_where)
+            .where(*_where, MessageEmbedding.embedding.isnot(None))
             .order_by(MessageEmbedding.embedding.cosine_distance(query_embedding))
             .limit(k_dense)
         )
@@ -124,7 +128,7 @@ async def retrieve(
 
 async def retrieve_global(
     db:              AsyncSession,
-    query_embedding: list[float],
+    query_embedding: list[float] | None,
     exclude_conv_id: uuid.UUID,
     user_id:         int,
     top_k:           int = 5,
@@ -135,7 +139,16 @@ async def retrieve_global(
     k_sparse:        int   = 20,
     alpha:           float = 0.5,
 ) -> list[str]:
+    others = [MessageEmbedding.conversation_id.in_(
+        select(Conversation.id)
+        .where(Conversation.user_id == user_id)
+        .where(Conversation.id != exclude_conv_id)
+        .where(Conversation.is_archived == False)
+    )]
     try:
+        if query_embedding is None:
+            rows = await messages_by_words(db, others, query_text, top_k)
+            return _rrf_merge([], [r[:3] for r in rows], top_k)
         vec_result = await db.execute(
             select(
                 MessageEmbedding.id, MessageEmbedding.conversation_id, MessageEmbedding.content_snippet,
@@ -147,6 +160,7 @@ async def retrieve_global(
                 Conversation.user_id == user_id,
                 MessageEmbedding.conversation_id != exclude_conv_id,
                 Conversation.is_archived == False,
+                MessageEmbedding.embedding.isnot(None),
             )
             .order_by(MessageEmbedding.embedding.cosine_distance(query_embedding))
             .limit(k_dense)
@@ -168,14 +182,7 @@ async def retrieve_global(
             try:
                 bm25_rows = await _bm25_message_embeddings(
                     db,
-                    [
-                        MessageEmbedding.conversation_id.in_(
-                            select(Conversation.id)
-                            .where(Conversation.user_id == user_id)
-                            .where(Conversation.id != exclude_conv_id)
-                            .where(Conversation.is_archived == False)
-                        )
-                    ],
+                    others,
                     query_text,
                     k_sparse,
                 )
@@ -210,7 +217,7 @@ async def retrieve_global(
 
 async def retrieve_from_files(
     db:              AsyncSession,
-    query_embedding: list[float],
+    query_embedding: list[float] | None,
     file_ids:        list[uuid.UUID],
     top_k:           int = 5,
     query_text:      str = "",
@@ -225,6 +232,11 @@ async def retrieve_from_files(
     if not file_ids:
         return ([], []) if debug else []
     try:
+        if query_embedding is None:
+            rows = await files_by_words(db, file_ids, query_text, top_k)
+            logger.info("[retriever] retrieve_from_files by words files=%d found=%d", len(file_ids), len(rows))
+            found = _rrf_merge([], [r[:3] for r in rows], top_k)
+            return (found, []) if debug else found
         vec_result = await db.execute(
             select(
                 FileChunk.id, FileChunk.file_id, FileChunk.content,
@@ -241,6 +253,9 @@ async def retrieve_from_files(
         if query_text.strip():
             try:
                 bm25_rows = await _bm25_file_chunks(db, file_ids, query_text, k_sparse)
+                known = {r[0] for r in bm25_rows}
+                bm25_rows += [r for r in await files_by_words(db, file_ids, query_text, k_sparse, only_unread=True)
+                              if r[0] not in known]
             except Exception as e:
                 logger.warning("[retriever] bm25 file search failed err=%s", e)
 
@@ -292,7 +307,6 @@ async def retrieve_files_sequential(
         result = await db.execute(
             select(FileChunk.id, FileChunk.file_id, FileChunk.content)
             .where(FileChunk.file_id.in_(file_ids))
-            .where(FileChunk.embedding.isnot(None))
             .order_by(FileChunk.chunk_index.asc())
             .limit(top_k)
         )

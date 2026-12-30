@@ -1,15 +1,18 @@
 import logging
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from config import MODEL_EMBEDDING
 from core.db import AsyncSessionLocal
-from models import FileChunk, MessageEmbedding, SystemConfig
+from llm.embeddings import embed_many
+from models import File, FileChunk, MessageEmbedding, SystemConfig
 
 logger = logging.getLogger("re_embed")
 
 BATCH_SIZE = 100
 _EMBED_MODEL_KEY = "embedding_model"
+_FILL_AT_ONCE    = 200
+_FILL_S          = 240
 
 
 async def check_and_queue_re_embed() -> None:
@@ -62,3 +65,39 @@ async def _queue_all_batches() -> int:
     total = chunk_count + msg_count
     logger.info("[re_embed] queued %d items (%d chunks, %d msg embeddings)", total, chunk_count, msg_count)
     return total
+
+
+async def fill_missing_embeddings() -> int:
+    """Give the pieces of files and chats saved while the search model was down their numbers.
+
+    Costs one call per run while the model stays down, none when nothing is missing."""
+    filled = 0
+    for model, column in ((FileChunk, FileChunk.content), (MessageEmbedding, MessageEmbedding.content_snippet)):
+        async with AsyncSessionLocal() as db:
+            # In random order, so one text the model refuses can't hold up the others
+            rows = (await db.execute(select(model.id, column).where(model.embedding.is_(None))
+                                     .order_by(func.random()).limit(_FILL_AT_ONCE))).all()
+        if not rows:
+            continue
+        numbers = await embed_many([r[1] for r in rows], seconds=_FILL_S)
+        async with AsyncSessionLocal() as db:
+            files = set()
+            for (rid, _), emb in zip(rows, numbers):
+                if emb:
+                    stmt = update(model).where(model.id == rid, model.embedding.is_(None)).values(embedding=emb)
+                    if model is FileChunk:
+                        files.update((await db.execute(stmt.returning(FileChunk.file_id))).scalars())
+                    else:
+                        await db.execute(stmt)
+                    filled += 1
+            for fid in files:
+                have, total = (await db.execute(select(func.count(FileChunk.embedding), func.count())
+                                                .where(FileChunk.file_id == fid))).one()
+                await db.execute(update(File).where(File.id == fid)
+                                 .values(chunk_embedded=have, embed_fail_count=total - have))
+            await db.commit()
+        if not any(numbers):
+            break
+    if filled:
+        logger.info("[re_embed] filled %d missing", filled)
+    return filled

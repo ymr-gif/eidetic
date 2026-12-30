@@ -1,6 +1,6 @@
 import { MODEL_LABELS, ROLE_SUBLABELS, COMPARE_MODELS } from '../../../lib/chatConstants.js'
 import Turn, { Answer, CopyButton } from './Turn.jsx'
-import { Card } from './Cards.jsx'
+import { Card, CalendarCard } from './Cards.jsx'
 
 export default function MessageList({
   conv, files, catalog, ttft, onRetry, onOpenChat,
@@ -53,7 +53,7 @@ export default function MessageList({
           onYes={() => onAcceptWrite(pendingWriteFact)} onNo={onDismissWrite} />
       )}
       {pendingCalendarWrite && (
-        <Card title="Add to your calendar?" body={pendingCalendarWrite.summary} yes="Add"
+        <CalendarCard write={pendingCalendarWrite}
           onYes={() => onAcceptCalendarWrite(pendingCalendarWrite)} onNo={onDismissCalendarWrite} />
       )}
       <div ref={bottomRef} />

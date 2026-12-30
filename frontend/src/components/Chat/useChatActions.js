@@ -57,8 +57,8 @@ export default function useChatActions({ token, conv, mem, settings, catalog, mo
       if (!r.ok) { showToast(errorText(r.status, await r.json().catch(() => null))); return }
       const data = await r.json()
       setPendingCalendarWrite(null)
-      showToast(data.summary || 'Calendar event created')
-    } catch { showToast('Not added: could not reach the server') }
+      showToast(data.summary || 'Calendar updated')
+    } catch { showToast('Calendar not changed: could not reach the server') }
   }
 
   const lock = conv.activeConvId ? conv.convLockModel : modelParams.nextChatModel

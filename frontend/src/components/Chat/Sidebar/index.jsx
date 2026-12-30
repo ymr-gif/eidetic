@@ -1,57 +1,71 @@
-import { useState } from 'react'
-import s, { AMBER, FG4, RAISE } from '../../../lib/chatStyles.js'
-import { fmtDate } from '../../../lib/chatUtils.js'
+import { useCallback, useState } from 'react'
+import Icon from '../../ui/Icon.jsx'
+import Popover, { Item } from '../../ui/Popover.jsx'
+import { ChatItems } from '../ChatActions.jsx'
 
-export default function Sidebar({
-  conversations, activeConvId, selectConv,
-  convSearch, setConvSearch,
-  searchResults, searchLoading,
-  newChat, deleteConv, exportConv, renameConv,
-}) {
-  const [renaming, setRenaming] = useState(null) // { id, title }
+function dayOf(iso) {
+  if (!iso) return 'Today'
+  const d = new Date(iso), now = new Date()
+  const start = x => new Date(x.getFullYear(), x.getMonth(), x.getDate())
+  const days = Math.round((start(now) - start(d)) / 864e5)
+  if (days <= 0) return 'Today'
+  if (days === 1) return 'Yesterday'
+  if (days < 7) return d.toLocaleDateString('en-US', { weekday: 'long' })
+  return 'Earlier'
+}
 
-  function saveName(c) {
-    if (renaming?.id !== c.id) return   // Enter already saved it; the blur that follows is not a second save
-    const title = renaming.title.trim()
-    setRenaming(null)
-    if (title && title !== c.title) renameConv(c.id, title)
+export default function Sidebar({ conv, username, fileCount, filesOpen, onOpen, onNew, onSearch, onFiles, onRename, onSettings, onProtected, onSignOut, onClose }) {
+  const [menu, setMenu] = useState(null)
+  const close = useCallback(() => setMenu(null), [])
+  const toggle = (type, chat) => e => {
+    const anchor = e.currentTarget
+    setMenu(m => m && m.anchor === anchor ? null : { type, chat, anchor })
+  }
+  const run = f => () => { close(); f() }
+  const name = !username ? 'Account' : username.startsWith('demo_') ? 'Demo guest' : username
+  const rows = []
+  let day = ''
+  for (const c of conv.conversations) {
+    const d = dayOf(c.updated_at)
+    if (d !== day) { day = d; rows.push(<li key={`day-${d}-${c.id}`} className="day">{d}</li>) }
+    const on = c.id === conv.activeConvId
+    rows.push(
+      <li key={c.id} className={on ? 'on' : ''}>
+        <button type="button" title={c.title} aria-current={on ? 'page' : undefined} onClick={() => onOpen(c.id)}>
+          {c.locked_model && <span title="This chat has a fixed model" aria-label="Fixed model" role="img"><Icon name="lock" /></span>} {c.title || 'Untitled chat'}
+        </button>
+        <button type="button" className="ib" aria-label={`Actions for ${c.title}`} title="Chat actions" aria-haspopup="dialog" onClick={toggle('chat', c)}><Icon name="more" /></button>
+      </li>,
+    )
   }
 
   return (
-    <div style={s.sidebar}>
-      <div style={s.sideTop}><button onClick={newChat} style={s.newBtn}>+ New session</button></div>
-
-      <div style={s.sideSearchWrap}>
-        <input value={convSearch} onChange={e => setConvSearch(e.target.value)}
-          placeholder="Search conversations…" style={s.sideSearchInput} />
+    <nav className="side" id="side" aria-label="Chats and menu" tabIndex={-1}>
+      <div className="top">
+        <span className="name">Eidetic</span>
+        <button type="button" className="ib back" aria-label="Back to the chat" title="Back to the chat" onClick={onClose}><Icon name="back" /></button>
       </div>
-
-      <div style={s.convList}>
-        {searchLoading && <p style={{ color:FG4, fontSize:'14px', textAlign:'center', padding:'0.5rem' }}>Searching…</p>}
-        {(searchResults !== null ? searchResults : conversations).map(c => (
-          <div key={c.id} onClick={() => selectConv(c.id)}
-            style={{ ...s.convItem, background: c.id === activeConvId ? RAISE : 'transparent', boxShadow: c.id === activeConvId ? `inset 2px 0 0 ${AMBER}` : 'inset 2px 0 0 transparent' }}>
-            <div style={s.convMeta}>
-              {renaming?.id === c.id
-                ? <input autoFocus aria-label="Chat name" maxLength={100} value={renaming.title}
-                    style={{ ...s.renameInput, width:'100%', boxSizing:'border-box' }}
-                    onClick={e => e.stopPropagation()}
-                    onChange={e => setRenaming({ id: c.id, title: e.target.value })}
-                    onKeyDown={e => { if (e.key === 'Enter') saveName(c); if (e.key === 'Escape') setRenaming(null) }}
-                    onBlur={() => saveName(c)} />
-                : <span style={s.convTitle}>{c.title}</span>}
-              <span style={s.convDate}>
-                {fmtDate(c.updated_at)}
-                {c.locked_model && <span style={{ color:AMBER, marginLeft:'4px' }}>🔒</span>}
-              </span>
-            </div>
-            <button onClick={e => { e.stopPropagation(); setRenaming({ id: c.id, title: c.title || '' }) }} style={s.convDel} title="Rename chat">✎</button>
-            <button onClick={e => { e.stopPropagation(); exportConv(c.id, c.title) }} style={s.convDel} title="Export as Markdown">⬇</button>
-            <button onClick={e => { e.stopPropagation(); exportConv(c.id, c.title, 'json') }} style={s.convDel} title="Export as JSON">{'{}'}</button>
-            <button onClick={e => deleteConv(e, c.id)} style={s.convDel} title="Delete conversation">✕</button>
-          </div>
-        ))}
-      </div>
-    </div>
+      <button type="button" className="nav" onClick={onNew}><Icon name="plus" /><span>New chat</span></button>
+      <button type="button" className="nav" onClick={onSearch} aria-haspopup="dialog"><Icon name="search" /><span>Search</span><span className="k sm kbd">Ctrl K</span></button>
+      <button type="button" className="nav" onClick={onFiles} aria-haspopup="dialog" aria-expanded={filesOpen}><Icon name="file" /><span>Files</span><span className="k sm">{fileCount || ''}</span></button>
+      <ul id="chats">
+        {rows.length ? rows : <li className="sm" style={{ padding: 8 }}>No chats yet. Start one with New chat.</li>}
+      </ul>
+      <button type="button" className="nav" id="accountBtn" aria-haspopup="dialog" onClick={toggle('account')}>
+        <span className="grow wrap">{name}</span><Icon name="down" />
+      </button>
+      {menu?.type === 'chat' && (
+        <Popover anchor={menu.anchor} onClose={close} label="Chat actions">
+          <ChatItems chat={menu.chat} conv={conv} onRename={onRename} close={close} />
+        </Popover>
+      )}
+      {menu?.type === 'account' && (
+        <Popover anchor={menu.anchor} onClose={close} label="Account" alignStart>
+          <Item onClick={run(onSettings)}>Settings</Item>
+          <Item onClick={run(onProtected)}>How this chat is protected</Item>
+          <Item onClick={run(onSignOut)}>Sign out</Item>
+        </Popover>
+      )}
+    </nav>
   )
 }

@@ -33,7 +33,7 @@ export default function AccountPanel() {
 
   async function loadMe() {
     const res = await apiCall(token, 'GET', '/api/auth/me')
-    if (res.ok) setMe(res.data)
+    if (res.ok) { setMe(res.data); setEmail(prev => prev || res.data.email || '') }
     else keyAct.setNote({ ok: false, text: res.error })
   }
   async function loadHook() {
@@ -94,7 +94,7 @@ export default function AccountPanel() {
 
         <div style={section}>
           <div style={s.editLabel}>Email</div>
-          <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" style={input} />
+          <input type="email" aria-label="Email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" style={input} />
           <div style={buttons}>
             <button onClick={saveEmail} disabled={!!emailAct.busy || !email.trim()} style={s.actionBtn}>{emailAct.busy === 'save' ? 'Saving…' : 'Save email'}</button>
             <button onClick={clearEmail} disabled={!!emailAct.busy} style={s.delBtn}>Remove email</button>

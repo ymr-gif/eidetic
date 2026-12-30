@@ -138,33 +138,33 @@ export default function CatalogRow({ row, onSave, onVerify, saving }) {
       <div style={s.modelEditRow}>
         <div style={s.modelEditField}>
           <span style={s.modelEditLabel}>IN $/1M</span>
-          <input type="number" step="0.01" min="0" max="100" value={priceIn}
+          <input type="number" step="0.01" min="0" max="100" aria-label="Price in, per million tokens" value={priceIn}
             onChange={e => setPriceIn(e.target.value)} onBlur={commitPrice} style={s.numInput} />
         </div>
         <div style={s.modelEditField}>
           <span style={s.modelEditLabel}>OUT $/1M</span>
-          <input type="number" step="0.01" min="0" max="100" value={priceOut}
+          <input type="number" step="0.01" min="0" max="100" aria-label="Price out, per million tokens" value={priceOut}
             onChange={e => setPriceOut(e.target.value)} onBlur={commitPrice} style={s.numInput} />
         </div>
         <div style={s.modelEditField}>
           <span style={s.modelEditLabel}>CTX</span>
-          <input type="number" step="1024" min="0" value={contextWindow}
+          <input type="number" step="1024" min="0" aria-label="Context size" value={contextWindow}
             onChange={e => setContextWindow(e.target.value)} onBlur={commitContextWindow} style={{ ...s.numInput, width:'72px' }} />
         </div>
       </div>
       <div style={{ ...s.modelEditRow, flexWrap:'wrap' }}>
         <div style={{ ...s.modelEditField, maxWidth:'100%' }}>
           <span style={s.modelEditLabel}>LABEL</span>
-          <input value={label} onChange={e => setLabel(e.target.value)} onBlur={commitLabel} style={{ ...s.numInput, width:'110px', minWidth:0 }} />
+          <input aria-label="Label" value={label} onChange={e => setLabel(e.target.value)} onBlur={commitLabel} style={{ ...s.numInput, width:'110px', minWidth:0 }} />
         </div>
         <div style={s.modelEditField}>
           <span style={s.modelEditLabel}>MIN TOK</span>
-          <input type="number" min="1" max="4096" value={minTokens}
+          <input type="number" min="1" max="4096" aria-label="Minimum tokens" value={minTokens}
             onChange={e => setMinTokens(e.target.value)} onBlur={commitMinTokens} style={s.numInput} />
         </div>
         <div style={{ ...s.modelEditField, maxWidth:'100%' }}>
           <span style={s.modelEditLabel}>EXTRAS (JSON)</span>
-          <input value={extras} onChange={e => setExtras(e.target.value)} onBlur={commitExtras} placeholder="{}" style={{ ...s.numInput, width:'130px', minWidth:0 }} />
+          <input aria-label="Extra settings (JSON)" value={extras} onChange={e => setExtras(e.target.value)} onBlur={commitExtras} placeholder="{}" style={{ ...s.numInput, width:'130px', minWidth:0 }} />
         </div>
       </div>
       {err && <div style={{ fontSize:'14px', color:ALERT, marginTop:'0.3rem' }}>{err}</div>}

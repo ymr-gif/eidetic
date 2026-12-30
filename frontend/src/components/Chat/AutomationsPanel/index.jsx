@@ -49,11 +49,11 @@ export default function AutomationsPanel() {
           <div style={{ flex: 1, overflowY: 'auto', padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             <div>
               <div style={s.editLabel}>Name</div>
-              <input value={formName} onChange={e => setFormName(e.target.value)} placeholder="e.g. Daily standup" style={inputStyle} />
+              <input aria-label="Name" value={formName} onChange={e => setFormName(e.target.value)} placeholder="e.g. Daily standup" style={inputStyle} />
             </div>
             <div>
               <div style={s.editLabel}>Prompt</div>
-              <textarea value={formPrompt} onChange={e => setFormPrompt(e.target.value)} rows={4}
+              <textarea aria-label="Prompt" value={formPrompt} onChange={e => setFormPrompt(e.target.value)} rows={4}
                 placeholder="The prompt to run on schedule…" style={{ ...s.editArea, minHeight: '90px' }} />
             </div>
             <div>
@@ -67,7 +67,7 @@ export default function AutomationsPanel() {
                 ))}
               </div>
               {selectedPreset === 'custom' && (
-                <input value={formSchedule}
+                <input aria-label="Schedule" value={formSchedule}
                   onChange={e => { setFormSchedule(e.target.value); setCustomCron(e.target.value) }}
                   placeholder="Cron: 0 9 * * 1"
                   style={{ ...inputStyle, fontFamily: 'monospace' }} />
@@ -76,7 +76,7 @@ export default function AutomationsPanel() {
             </div>
             <div>
               <div style={s.editLabel}>Model override (optional)</div>
-              <input value={formModel} onChange={e => setFormModel(e.target.value)} placeholder="e.g. llama" style={inputStyle} />
+              <input aria-label="Model" value={formModel} onChange={e => setFormModel(e.target.value)} placeholder="e.g. llama" style={inputStyle} />
             </div>
             <ActionNote note={note} />
           </div>

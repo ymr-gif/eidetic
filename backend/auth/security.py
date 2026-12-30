@@ -1,5 +1,8 @@
+import asyncio
 import hashlib
+import hmac
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta, timezone, datetime
 
 from fastapi import Depends, HTTPException, Request, status
@@ -32,6 +35,34 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
+# bcrypt is slow on purpose (~0.3s of CPU): off the event loop, and two at a time so a burst
+# of logins can't take every core.
+_bcrypt_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="bcrypt")
+
+# For unknown usernames, so that answer takes as long as a wrong password does.
+_NO_USER_HASH = bcrypt.hashpw(b"no such user", bcrypt.gensalt()).decode()
+
+
+# Checks running or waiting; past this a login is told to come back (50 is about 8s of work).
+_BCRYPT_MAX_PENDING = 50
+_bcrypt_pending = 0
+
+
+async def verify_password_async(plain: str, hashed: str) -> bool:
+    global _bcrypt_pending
+    if _bcrypt_pending >= _BCRYPT_MAX_PENDING:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Too many sign-ins right now, please try again in a moment.",
+            headers={"Retry-After": "10"},
+        )
+    _bcrypt_pending += 1
+    try:
+        return await asyncio.get_running_loop().run_in_executor(_bcrypt_pool, verify_password, plain, hashed)
+    finally:
+        _bcrypt_pending -= 1
+
+
 async def get_user(username: str, db: AsyncSession) -> User | None:
     result = await db.execute(select(User).where(User.username == username))
     return result.scalar_one_or_none()
@@ -39,13 +70,36 @@ async def get_user(username: str, db: AsyncSession) -> User | None:
 
 async def authenticate_user(username: str, password: str, db: AsyncSession) -> User | None:
     user = await get_user(username, db)
+    # Free the database connection before the slow check, so waiting logins can't use up the
+    # pool. `user` stays readable and the session reopens if used.
+    await db.close()
     if not user:
+        await verify_password_async(password, _NO_USER_HASH)
         logger.warning("[auth] user not found username=%s", username)
         return None
-    if not verify_password(password, user.hashed_password):
+    if not await verify_password_async(password, user.hashed_password):
         logger.warning("[auth] invalid password username=%s", username)
         return None
     return user
+
+
+def _password_mark(user: User) -> str:
+    """Short keyed digest of the stored password hash. Changes with the password."""
+    return hmac.new(JWT_SECRET_KEY.encode(), user.hashed_password.encode(), hashlib.sha256).hexdigest()[:16]
+
+
+def account_claims(user: User) -> dict:
+    """Token claims that tie a login to one account and its current password."""
+    return {"sub": user.username, "role": user.role, "uid": user.id, "pv": _password_mark(user)}
+
+
+def _token_matches(payload: dict, user: User) -> bool:
+    """False when the name now belongs to another account, or the password has changed since."""
+    if payload.get("uid") is not None and payload["uid"] != user.id:
+        return False
+    if payload.get("pv") is not None and not hmac.compare_digest(str(payload["pv"]), _password_mark(user)):
+        return False
+    return True
 
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
@@ -75,7 +129,7 @@ async def get_current_user(
         token_type = payload.get("type")
         if username and token_type == "access":
             user = await get_user(username, db)
-            if user and user.is_active:
+            if user and user.is_active and _token_matches(payload, user):
                 request.state.current_user = user
                 return user
             raise exc

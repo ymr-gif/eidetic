@@ -26,11 +26,12 @@ def _redis():
 async def get_cached_response(
     message: str,
     *,
+    user_id: int,
     model: str = "",
     history_tail: str = "",
     system_prompt: str = "",
 ) -> Optional[dict]:
-    key   = make_key(message, model=model, history_tail=history_tail, system_prompt=system_prompt)
+    key   = make_key(message, user_id=user_id, model=model, history_tail=history_tail, system_prompt=system_prompt)
     redis = _redis()
 
     if redis:
@@ -57,11 +58,12 @@ async def set_cached_response(
     response: dict,
     ttl: int = 3600,
     *,
+    user_id: int,
     model: str = "",
     history_tail: str = "",
     system_prompt: str = "",
 ) -> None:
-    key     = make_key(message, model=model, history_tail=history_tail, system_prompt=system_prompt)
+    key     = make_key(message, user_id=user_id, model=model, history_tail=history_tail, system_prompt=system_prompt)
     payload = {
         "response":  response.get("response"),
         "model":     response.get("model"),

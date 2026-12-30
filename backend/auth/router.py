@@ -2,16 +2,18 @@ import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import config
 from config import JWT_EXPIRE_MINUTES
 from core.db import get_db
+from auth import login_guard
 from auth.schemas import Token, RegisterRequest
-from auth.security import authenticate_user, create_access_token, get_current_user, get_user, hash_password, hash_api_key
+from auth.security import account_claims, authenticate_user, create_access_token, get_current_user, hash_password, hash_api_key
+from auth.signup_rules import check_new_password, clean_username
 from models import Invitation, User
 from services.demo import count_live_demo_accounts, mint_ephemeral_demo, pool_spend_usd
 
@@ -23,8 +25,12 @@ auth_router = APIRouter(prefix="/auth", tags=["auth"])
 async def login(
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: AsyncSession = Depends(get_db),
+    request: Request = None,
 ):
-    user = await authenticate_user(form_data.username, form_data.password, db)
+    async with login_guard.attempt(request, form_data.username) as was_right:
+        user = await authenticate_user(form_data.username, form_data.password, db)
+        if user:
+            await was_right()
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -49,19 +55,20 @@ async def login(
         logger.info("[auth] login success username=%s", user.username)
 
     expires = timedelta(minutes=JWT_EXPIRE_MINUTES)
-    token   = create_access_token({"sub": user.username, "role": user.role}, expires_delta=expires)
+    token   = create_access_token(account_claims(user), expires_delta=expires)
     return Token(access_token=token, token_type="bearer", expires_in=int(expires.total_seconds()))
 
 
 @auth_router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
-    username = payload.username.strip()
-    if len(username) < 3:
-        raise HTTPException(status_code=422, detail="username too short")
-    if len(payload.password) < 6:
-        raise HTTPException(status_code=422, detail="password too weak")
+    username = clean_username(payload.username)
+    check_new_password(payload.password, username)
 
-    if await get_user(username, db):
+    # Same name in other capitals counts as taken: "Admin" next to "admin".
+    taken = await db.execute(
+        select(User.id).where(func.lower(User.username) == username.lower()).limit(1)
+    )
+    if taken.scalar_one_or_none() is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already taken")
 
     # Invite gate — read at call time so /admin/env live-reload takes effect
@@ -108,6 +115,7 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
 async def me(current_user: User = Depends(get_current_user)):
     return {
         "username": current_user.username,
+        "email": current_user.email,
         "role": current_user.role,
         "has_api_key": current_user.api_key is not None,
         "has_onboarded": current_user.has_onboarded,

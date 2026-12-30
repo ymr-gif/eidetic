@@ -1,4 +1,6 @@
 import os
+import re
+from io import StringIO
 from pathlib import Path
 
 from dotenv import dotenv_values, find_dotenv, set_key
@@ -17,15 +19,27 @@ ENV_PATH = Path(find_dotenv() or ".env")
 router = APIRouter()
 
 
+_KEY_SHAPE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+
+
 class EnvUpdateRequest(BaseModel):
     value: str
+
+
+def _survives_the_file(key: str, value: str) -> bool:
+    """True when the unquoted line `key=value` reads back as exactly this one
+    setting. A line break, an opening quote or a comment mark would change other
+    settings too, and ${NAME} would copy another setting's value into this one."""
+    if "\x00" in value or "${" in value:
+        return False
+    return dotenv_values(stream=StringIO(f"{key}={value}\n"), interpolate=False) == {key: value}
 
 
 @router.get("/env")
 async def list_env(
     admin: User = Depends(require_role("admin")),
 ):
-    env = dotenv_values(ENV_PATH)
+    env = dotenv_values(ENV_PATH, interpolate=False)
     return {
         key: _mask(key, value)
         for key, value in sorted(env.items())
@@ -37,7 +51,7 @@ async def get_env(
     key: str,
     admin: User = Depends(require_role("admin")),
 ):
-    env = dotenv_values(ENV_PATH)
+    env = dotenv_values(ENV_PATH, interpolate=False)
     if key not in env:
         raise HTTPException(status_code=404, detail=f"Key '{key}' not found in .env")
     value = env[key]
@@ -51,7 +65,15 @@ async def update_env(
     db:      AsyncSession = Depends(get_db),
     admin:   User         = Depends(require_role("admin")),
 ):
-    env = dotenv_values(ENV_PATH)
+    if not _KEY_SHAPE.fullmatch(key):
+        raise HTTPException(status_code=422, detail="Setting names use capitals, digits and underscores")
+    if not _survives_the_file(key, body.value):
+        raise HTTPException(
+            status_code=422,
+            detail="The value can't be saved as it is: use one line, without quotes around it, ' #' or ${...}",
+        )
+
+    env = dotenv_values(ENV_PATH, interpolate=False)
     old_value = env.get(key, "")
 
     set_key(str(ENV_PATH), key, body.value, quote_mode="never")
@@ -78,7 +100,7 @@ async def update_env(
         "new":  _mask(key, body.value),
     })
     await db.commit()
-    return {"key": key, "value": body.value, "updated": True}
+    return {"key": key, "value": _mask(key, body.value), "updated": True}
 
 
 @router.post("/env/reload")

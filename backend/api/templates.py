@@ -1,3 +1,5 @@
+import re
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 
@@ -6,11 +8,42 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import config
 from auth.security import get_current_user
 from core.db import get_db
 from models import Conversation, PromptTemplate, User
+from services.demo import is_ephemeral_demo
 
 router = APIRouter(prefix="/templates", tags=["templates"])
+
+CONTENT_MAX = 20_000
+DESCRIPTION_MAX = 1_000
+# Unseen by a reader, read by a model, and not in Unicode "C*": fillers and variation selectors.
+_UNSEEN = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u3164\uffa0"
+    "\ufe00-\ufe0d\U000e0100-\U000e01ef]"
+)
+# Emoji and some scripts need joiners and selectors: at most two together (heart + selector +
+# joiner), and none after plain ASCII except keycaps (1 + selector + U+20E3).
+_JOINERS = "\u200c\u200d\ufe0e\ufe0f"
+_BAD_JOINERS = re.compile(
+    f"[{_JOINERS}]{{3}}|\\A[{_JOINERS}]|(?![0-9#*]\ufe0f\u20e3)[\\x00-\\x7f][{_JOINERS}]"
+)
+
+
+def _has_unseen(text: str) -> bool:
+    return bool(_UNSEEN.search(text) or _BAD_JOINERS.search(text)) or any(
+        unicodedata.category(ch).startswith("C") and ch not in "\n\r\t" + _JOINERS
+        for ch in text
+    )
+
+
+def _check_may_share(user: User, *texts: str | None) -> None:
+    """A shared template becomes chat instructions for whoever applies it."""
+    if is_ephemeral_demo(user.username) or user.username == config.DEMO_SEED_USERNAME:
+        raise HTTPException(status_code=403, detail="Demo accounts can't share templates")
+    if any(_has_unseen(t) for t in texts if t):
+        raise HTTPException(status_code=422, detail="Shared templates can't have hidden characters")
 
 
 def _row(t: PromptTemplate, user_id: int) -> dict:
@@ -29,15 +62,15 @@ def _row(t: PromptTemplate, user_id: int) -> dict:
 
 class TemplateCreate(BaseModel):
     name:        str  = Field(..., min_length=1, max_length=100)
-    description: str | None = None
-    content:     str  = Field(..., min_length=1)
+    description: str | None = Field(None, max_length=DESCRIPTION_MAX)
+    content:     str  = Field(..., min_length=1, max_length=CONTENT_MAX)
     is_shared:   bool = False
 
 
 class TemplateUpdate(BaseModel):
     name:        str | None = Field(None, min_length=1, max_length=100)
-    description: str | None = None
-    content:     str | None = Field(None, min_length=1)
+    description: str | None = Field(None, max_length=DESCRIPTION_MAX)
+    content:     str | None = Field(None, min_length=1, max_length=CONTENT_MAX)
     is_shared:   bool | None = None
 
 
@@ -47,6 +80,8 @@ async def create_template(
     db:           AsyncSession = Depends(get_db),
     current_user: User         = Depends(get_current_user),
 ):
+    if body.is_shared:
+        _check_may_share(current_user, body.name, body.description, body.content)
     t = PromptTemplate(
         user_id     = current_user.id,
         name        = body.name.strip(),
@@ -110,6 +145,8 @@ async def update_template(
     if "description" in updated: t.description = body.description
     if "content"     in updated: t.content     = body.content
     if "is_shared"   in updated: t.is_shared   = body.is_shared
+    if t.is_shared:
+        _check_may_share(current_user, t.name, t.description, t.content)
     t.updated_at = datetime.now(timezone.utc)
     await db.commit()
     return _row(t, current_user.id)

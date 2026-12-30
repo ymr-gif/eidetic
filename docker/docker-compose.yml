@@ -56,6 +56,7 @@ services:
       - 8.8.8.8
     networks:
       - backend
+      - pictures
 
   frontend:
     build:
@@ -122,6 +123,8 @@ services:
       dockerfile: docker/backend.Dockerfile
     command: python -m arq services.arq_worker.WorkerSettings
     restart: unless-stopped
+    # Reads uploaded files; one odd file must not use up the machine's memory.
+    mem_limit: 2g
     env_file:
       - ../.env
     environment:
@@ -144,6 +147,33 @@ services:
       - 8.8.8.8
     networks:
       - backend
+      - pictures
+
+  # Reads a picture when NVIDIA's picture models refuse. No published port, no internet,
+  # no .env. The api and the file worker ask it.
+  picture-reader:
+    build:
+      context: ../picture-reader
+    restart: unless-stopped
+    init: true
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 2
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=3)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    networks:
+      - pictures
 
   neo4j:
     image: neo4j:5
@@ -151,8 +181,8 @@ services:
     environment:
       NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-changeme}
     ports:
-      - "7474:7474"
-      - "7687:7687"
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
     volumes:
       - neo4jdata:/data
     healthcheck:
@@ -217,7 +247,7 @@ services:
   prometheus:
     image: prom/prometheus:latest
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheusdata:/prometheus
@@ -230,7 +260,7 @@ services:
   grafana:
     image: grafana/grafana:latest
     ports:
-      - "3001:3000"
+      - "127.0.0.1:3001:3000"
     environment:
       GF_SECURITY_ADMIN_PASSWORD: admin
       GF_AUTH_ANONYMOUS_ENABLED: "false"
@@ -253,7 +283,7 @@ services:
     profiles: [web-search]
     restart: unless-stopped
     ports:
-      - "8888:8080"
+      - "127.0.0.1:8888:8080"
     environment:
       - SEARXNG_SECRET=changeme-replace-in-prod
     volumes:
@@ -369,3 +399,10 @@ volumes:
 networks:
   backend:
     driver: bridge
+  # Only for the reader and the two programs that ask it. Internal, with no host
+  # address on it: no way out to the internet or to the host.
+  pictures:
+    driver: bridge
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"

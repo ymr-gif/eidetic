@@ -27,13 +27,15 @@ from models import Conversation, File, FileChunk, Message, User
 
 logger = logging.getLogger("demo")
 
+DEMO_USERNAME_PREFIX = "demo_"
+
 _POOL_CACHE_KEY = "demo:pool:spend"
 _POOL_CACHE_TTL = 30  # seconds
 
 
 def is_ephemeral_demo(username: str) -> bool:
     """A minted ephemeral demo account — never the seed `demo` login itself."""
-    return username.startswith("demo_")
+    return username.startswith(DEMO_USERNAME_PREFIX)
 
 
 async def pool_spend_usd(db: AsyncSession) -> float:
@@ -92,7 +94,7 @@ async def mint_ephemeral_demo(db: AsyncSession) -> User:
     """
     from auth.security import hash_password
 
-    username = f"demo_{secrets.token_hex(6)}"
+    username = f"{DEMO_USERNAME_PREFIX}{secrets.token_hex(6)}"
     user = User(
         username=username,
         hashed_password=hash_password(secrets.token_urlsafe(32)),

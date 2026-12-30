@@ -82,6 +82,8 @@ def _calculate_tokens_and_cost(
     full_response: str,
     model_used:    str,
 ) -> tuple[int, int, int, float]:
+    if event.get("cache_hit"):   # nothing was sent upstream, so nothing is charged
+        return 0, 0, 0, 0.0
     pricing = get_pricing(model_used)
     nim_usage = event.get("usage")
     if nim_usage and isinstance(nim_usage, dict):

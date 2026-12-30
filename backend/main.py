@@ -3,7 +3,7 @@ import uuid
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 
@@ -30,6 +30,7 @@ from api.notifications import router as notifications_router
 from api.webhooks import webhooks_router, webhook_token_router
 from api.integrations import router as integrations_router
 from auth import auth_router, invite_router
+from auth.security import require_role
 from config import REQUEST_TIMEOUT
 from config import REDIS_URL
 from core.arq_pool import init_arq_pool
@@ -154,7 +155,9 @@ app.include_router(transcribe_router, prefix="/api")
 app.include_router(notifications_router, prefix="/api")
 app.include_router(webhook_token_router, prefix="/auth/me")
 
-Instrumentator().instrument(app).expose(app, endpoint="/prometheus")
+# A second copy of the usage numbers, for admins. Prometheus scrapes /metrics.
+Instrumentator().instrument(app).expose(
+    app, endpoint="/prometheus", dependencies=[Depends(require_role("admin"))])
 
 
 @app.middleware("http")

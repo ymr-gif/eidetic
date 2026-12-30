@@ -9,7 +9,7 @@ here are defaults; `backend/config.py` and `.env.example` are the source of trut
 - **Fallback chain**: `chosen model → reasoning → coder → llama` — never drops a request if a model is available
 - **Circuit breaker**: 5 consecutive failures trip the circuit; 90s cooldown; Redis-persisted across restarts; pre-tripped at startup if a model probe fails
 - **Retry with jitter**: up to 4 attempts with exponential + jitter backoff (~1s / 2s / 4s / 8s)
-- **Rate limiting**: sliding-window per user (15 req/60s) + per model (llama=15, coder=10, reasoning=5); Redis-backed; fail-open when Redis is down
+- **Rate limiting**: sliding-window per user (15 req/60s) + per model (llama=15, coder=10, reasoning=5); Redis-backed; counted inside each API process while Redis is down
 
 ## Retrieval-Augmented Generation
 - **Hybrid retrieval**: pgvector cosine similarity + PostgreSQL BM25 full-text, parallelised, fused via Reciprocal Rank Fusion (k=60) or weighted fusion with configurable α
@@ -148,6 +148,7 @@ DELETE /auth/me/webhook-token   — revoke token
 
 ## Auth & Admin
 - JWT (HS256) + API key fallback; API keys stored as SHA-256 hex — plaintext never persisted
-- bcrypt passwords; invite-gated registration; `is_active` gate on every request
+- bcrypt passwords; invite-gated registration with checks on new names and passwords; `is_active` gate on every request
+- Optional pause after repeated wrong passwords (`LOGIN_MAX_FAILURES`, off by default)
 - Per-user cost cap with rolling window (402 on exceed) — enforced and **metered on every chat endpoint**, including the stateless `/chat` and `/v1/chat/completions` (spend recorded to a hidden per-user usage ledger); admin audit log for all privileged actions
 - Live `.env` management via `/admin/env` — masked values, atomic write, hot reload via `importlib.reload(config)`

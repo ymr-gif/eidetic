@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import datetime, timezone, timedelta
 
@@ -69,9 +70,18 @@ async def _fetch_user_stats(db: AsyncSession, user_id: int | None = None) -> dic
     }
 
 
-_SENSITIVE_SUFFIXES = ("KEY", "SECRET", "PASSWORD", "TOKEN")
+_SENSITIVE_SUFFIXES = ("KEY", "SECRET", "PASSWORD", "PASS", "TOKEN", "AUTH")
+# Up to the LAST "@", so a password that itself holds "/" or "@" is covered whole.
+_URL_LOGIN  = re.compile(r"(?<=://)\S+(?=@)")
+_URL_SECRET = re.compile(r"(?i)([?&][^=&\s]*(?:pass|pwd|secret|token|key|auth)[^=&\s]*=)[^&\s]+")
+
 
 def _mask(key: str, value: str | None) -> str | None:
     if value and any(key.upper().endswith(s) for s in _SENSITIVE_SUFFIXES):
-        return value[:6] + "..."
+        # The last characters help tell two long keys apart; in a short
+        # password they would be most of it.
+        return "..." + (value[-4:] if len(value) >= 20 else "")
+    if value:
+        # Connection strings carry their login inside: scheme://user:password@host
+        return _URL_SECRET.sub(r"\1...", _URL_LOGIN.sub("...", value))
     return value

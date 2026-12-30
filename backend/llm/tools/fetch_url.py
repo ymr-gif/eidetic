@@ -2,15 +2,35 @@ import ipaddress
 import logging
 import socket
 import ssl
-from urllib.parse import urlparse
+import zlib
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
 logger = logging.getLogger("tools.fetch_url")
 
 _MAX_BYTES   = 1_000_000  # hard byte cap before HTML parsing
+_MAX_HOPS    = 5
 _ALLOWED_PORTS = {80, 443, None}  # None = scheme default
 _ALLOWED_CT  = frozenset({"text/html", "text/plain", "application/xhtml+xml"})
+
+
+class BlockedURL(Exception):
+    """The address is not a public web page, so it must not be fetched."""
+
+
+def _is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """True only for addresses on the public internet.
+
+    `is_global`, unlike `is_private`, also refuses 100.64.0.0/10. The extra flags cover ranges
+    Python still calls global (multicast, reserved, site-local IPv6).
+    """
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_global and not (
+        ip.is_multicast or ip.is_reserved or ip.is_unspecified
+        or getattr(ip, "is_site_local", False)
+    )
 
 
 def _resolve_and_validate(hostname: str) -> tuple[str | None, str | None]:
@@ -25,8 +45,7 @@ def _resolve_and_validate(hostname: str) -> tuple[str | None, str | None]:
             ip = ipaddress.ip_address(raw)
         except ValueError:
             continue
-        if (ip.is_loopback or ip.is_private or ip.is_link_local or
-                ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+        if not _is_public(ip):
             return f"Rejected: '{hostname}' resolves to non-public address {raw}", None
     if not infos:
         return f"Rejected: no addresses resolved for '{hostname}'", None
@@ -35,7 +54,11 @@ def _resolve_and_validate(hostname: str) -> tuple[str | None, str | None]:
 
 def _validate_url(url: str) -> tuple[str | None, str | None]:
     """Validate scheme, port, and hostname IP. Returns (error, validated_ip)."""
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+        parsed.port
+    except ValueError as e:
+        return f"Rejected: invalid address: {e}", None
     if parsed.scheme not in {"http", "https"}:
         return f"Rejected: scheme '{parsed.scheme}' not allowed (only http/https)", None
     if not parsed.hostname:
@@ -45,12 +68,36 @@ def _validate_url(url: str) -> tuple[str | None, str | None]:
     return _resolve_and_validate(parsed.hostname)
 
 
-async def _pinned_fetch(url: str, hostname: str, ip: str) -> tuple[httpx.Response, bytes]:
+async def _read_capped(resp: httpx.Response, max_bytes: int) -> bytes:
+    """The unpacked body, never more than max_bytes.
+
+    httpx unpacks a whole piece before handing it over, so the limit is on the unpacking."""
+    encoding = resp.headers.get("content-encoding", "").strip().lower()
+    if encoding in ("", "identity"):
+        unpack = None
+    elif encoding in ("gzip", "x-gzip", "deflate"):
+        unpack = zlib.decompressobj(wbits=47)  # reads both the gzip and the zlib header
+    else:
+        raise BlockedURL(f"Rejected: page is packed in a way that is not supported ({encoding[:40]})")
+
+    body, taken = bytearray(), 0
+    async for chunk in resp.aiter_raw():
+        taken += len(chunk)
+        room   = max_bytes - len(body)
+        body  += unpack.decompress(chunk, room) if unpack else chunk[:room]
+        if len(body) >= max_bytes or taken >= max_bytes or (unpack and unpack.eof):
+            break
+    return bytes(body)
+
+
+async def _pinned_fetch(
+    url: str, hostname: str, ip: str, max_bytes: int = _MAX_BYTES,
+) -> tuple[httpx.Response, bytes]:
     """
     Connect directly to pre-resolved IP to close DNS rebinding TOCTOU gap.
     - sni_hostname extension passes original hostname to SSL so cert verification
       and SNI use the domain name, not the IP literal.
-    - Body is streamed and capped at _MAX_BYTES (byte-level) to prevent memory
+    - Body is streamed and capped at max_bytes (byte-level) to prevent memory
       exhaustion; Content-Length is checked before reading when present.
     """
     parsed = urlparse(url)
@@ -69,7 +116,7 @@ async def _pinned_fetch(url: str, hostname: str, ip: str) -> tuple[httpx.Respons
     ) as client:
         req = client.build_request(
             "GET", target,
-            headers={"Host": hostname, "User-Agent": "Mozilla/5.0"},
+            headers={"Host": hostname, "User-Agent": "Mozilla/5.0", "Accept-Encoding": "gzip"},
         )
         # Pin SSL SNI + cert verification to original hostname, not the IP literal
         if scheme == "https":
@@ -85,59 +132,45 @@ async def _pinned_fetch(url: str, hostname: str, ip: str) -> tuple[httpx.Respons
             cl = resp.headers.get("content-length")
             if cl:
                 try:
-                    if int(cl) > _MAX_BYTES:
+                    if int(cl) > max_bytes:
                         return resp, b""
                 except (ValueError, TypeError):
                     pass
 
-            # Stream body, cap on raw bytes (not decoded chars) to prevent exhaustion
-            chunks: list[bytes] = []
-            total = 0
-            async for chunk in resp.aiter_bytes():
-                chunks.append(chunk)
-                total += len(chunk)
-                if total >= _MAX_BYTES:
-                    break
-            return resp, b"".join(chunks)
+            return resp, await _read_capped(resp, max_bytes)
         finally:
             await resp.aclose()
 
 
-async def run_fetch_url(url: str) -> str:
-    err, ip = _validate_url(url)
-    if err:
-        logger.warning("[fetch_url] blocked url=%s reason=%s", url, err)
-        return err
+async def fetch_public(url: str, max_bytes: int = _MAX_BYTES) -> tuple[str, httpx.Response, bytes]:
+    """Fetch a page from the public internet only. Returns (final_url, response, body).
 
+    Every hop, redirects included, is resolved, checked and then pinned to the
+    checked address. Raises BlockedURL when any hop is not public, and
+    httpx.HTTPStatusError on an error status.
+    """
+    current_url = url
+    for hop in range(_MAX_HOPS):
+        err, ip = _validate_url(current_url)
+        if err:
+            logger.warning("[fetch_url] blocked url=%s reason=%s", current_url, err)
+            raise BlockedURL(err if hop == 0 else f"Rejected redirect: {err}")
+        resp, body = await _pinned_fetch(current_url, urlparse(current_url).hostname, ip, max_bytes)
+        if not resp.is_redirect:
+            resp.raise_for_status()
+            return current_url, resp, body
+        current_url = urljoin(current_url, resp.headers.get("location", ""))
+    raise BlockedURL("Rejected: too many redirects")
+
+
+async def run_fetch_url(url: str) -> str:
     try:
         from bs4 import BeautifulSoup
     except ImportError:
         return "Error: beautifulsoup4 not installed"
 
-    current_url      = url
-    current_hostname = urlparse(url).hostname
-    current_ip       = ip
-
     try:
-        for _hop in range(5):
-            resp, body = await _pinned_fetch(current_url, current_hostname, current_ip)
-
-            if resp.is_redirect:
-                location = resp.headers.get("location", "")
-                if not location.startswith(("http://", "https://")):
-                    p = urlparse(current_url)
-                    location = f"{p.scheme}://{p.netloc}{location}"
-                hop_err, hop_ip = _validate_url(location)
-                if hop_err:
-                    logger.warning("[fetch_url] redirect blocked url=%s reason=%s", location, hop_err)
-                    return f"Rejected redirect: {hop_err}"
-                current_url      = location
-                current_hostname = urlparse(location).hostname
-                current_ip       = hop_ip
-                continue
-
-            resp.raise_for_status()
-            break
+        current_url, resp, body = await fetch_public(url)
 
         if not body:
             return f"Could not extract content from {url} (empty or oversized response)"
@@ -163,6 +196,8 @@ async def run_fetch_url(url: str) -> str:
         )
         return header + text[:8000]
 
+    except BlockedURL as e:
+        return str(e)
     except httpx.HTTPStatusError as e:
         return f"HTTP error fetching {url}: {e.response.status_code}"
     except Exception as e:

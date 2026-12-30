@@ -9,11 +9,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth import get_current_user
-from cache import get_cached_response
-from core.db import get_db
+from core.db import AsyncSessionLocal, get_db
 from llm import service
 from llm.catalog import cache as catalog_cache
-from models import Conversation, ConversationFile, Message, User
+from models import Conversation, Message, User
 from observability import events, metrics, observability
 from observability.prom_metrics import (
     ALL_MODELS_FAILED, ERROR_COUNT, LATENCY, MODEL_LATENCY, MODEL_USAGE,
@@ -128,70 +127,7 @@ async def chat_stream(
     if effective_model:
         await check_model_rate(effective_model, current_user.username)
 
-    # Early cache check — skip expensive context building on hit
-    if not req.image_b64 and not model_params:
-        has_files = False
-        if conv.id:
-            cnt = await db.execute(
-                select(func.count()).select_from(ConversationFile)
-                .where(ConversationFile.conversation_id == conv.id)
-            )
-            has_files = cnt.scalar_one() > 0
-        if not has_files:
-            history_tail = ""
-            if conv.id:
-                rows = await db.execute(
-                    select(Message.content)
-                    .where(Message.conversation_id == conv.id)
-                    .order_by(Message.created_at.desc())
-                    .limit(4)
-                )
-                history_tail = "\n".join(reversed(rows.scalars().all()))
-            cache_model = effective_model or ""
-            sys_prompt = conv.system_prompt or ""
-            cached = await get_cached_response(
-                req.message, model=cache_model,
-                history_tail=history_tail, system_prompt=sys_prompt,
-            )
-            if cached:
-                t_start = metrics.record_request_start()
-                conv_id_str = str(conv.id)
-                user_msg = Message(conversation_id=conv.id, role="user", content=req.message)
-                db.add(user_msg)
-                conv.updated_at = datetime.now(timezone.utc)
-                await db.flush()
-
-                async def cached_generator():
-                    resp = cached["response"]
-                    model_used = cached.get("model", "cache")
-                    yield f"data: {_json.dumps({'type': 'token', 'content': resp})}\n\n"
-                    asst_msg = Message(
-                        conversation_id=conv.id, role="assistant",
-                        content=resp, model=model_used,
-                    )
-                    db.add(asst_msg)
-                    await db.commit()
-                    cnt = await db.execute(select(func.count()).select_from(Message).where(Message.conversation_id == conv.id))
-                    if cnt.scalar_one() == 2:
-                        asyncio.create_task(_auto_title(conv.id, req.message, resp))
-                    done = {
-                        "type": "done", "model": model_used, "cache_hit": True,
-                        "fallback_used": False, "conversation_id": conv_id_str, "provenance": [],
-                    }
-                    yield f"data: {_json.dumps(done)}\n\n"
-                    latency_ms = metrics.record_request_end(
-                        start=t_start, model=model_used, status="success", cache_hit=True,
-                    )
-                    REQUEST_LATENCY.observe(latency_ms / 1000)
-                    LATENCY.observe(latency_ms / 1000)
-                    REQUEST_COUNT.labels(status="success").inc()
-
-                return StreamingResponse(
-                    cached_generator(),
-                    media_type="text/event-stream",
-                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-                )
-
+    # The answer cache is checked later: only the built context shows whether memory changed.
     ctx = await _build_stream_context(req, conv, current_user, db, rid)
     last_session = ctx.get("last_session", "")
 

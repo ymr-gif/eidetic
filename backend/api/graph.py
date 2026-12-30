@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from auth.security import get_current_user
+from auth.security import get_current_user, require_role
 from models import User
 
 router = APIRouter(prefix="/graph", tags=["graph"])
@@ -36,7 +36,7 @@ async def graph_stats(current_user: User = Depends(get_current_user)):
         return {"available": False, "entities": 0, "relations": 0}
 
 
-@router.get("/health")
+@router.get("/health", dependencies=[Depends(require_role("admin"))])
 async def graph_health():
     from core.neo4j_client import get_health
     return await get_health()
@@ -64,7 +64,7 @@ async def graph_sample(
             query += "WHERE a.type = $etype "
             params["etype"] = entity_type
         query += "RETURN a.name AS source, r.type AS relation, b.name AS target "
-        query += "ORDER BY random() LIMIT $limit"
+        query += "ORDER BY rand() LIMIT $limit"
 
         async with driver.session() as session:
             result = await session.run(query, **params)

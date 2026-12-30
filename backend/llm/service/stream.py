@@ -141,7 +141,7 @@ async def _resolve_connector_latches(actives: dict, latched: dict, conv_id, quer
     return out
 
 
-async def generate_response(message: str, request_id: str, model_override: str | None = None) -> dict:
+async def generate_response(message: str, request_id: str, user_id: int, model_override: str | None = None) -> dict:
     total_start = time.monotonic()
 
     try:
@@ -156,7 +156,7 @@ async def generate_response(message: str, request_id: str, model_override: str |
     # otherwise an explicit model pick could return another
     # model's cached answer (or vice versa) and mis-attribute cost/billing.
     cache_model = model_override or ""
-    cached = await get_cached_response(message, model=cache_model)  # non-streaming: no history context
+    cached = await get_cached_response(message, user_id=user_id, model=cache_model)  # non-streaming: no history context
     if cached:
         return {
             "response":      cached["response"],
@@ -194,7 +194,7 @@ async def generate_response(message: str, request_id: str, model_override: str |
         }
 
         try:
-            await set_cached_response(message, payload, model=cache_model)
+            await set_cached_response(message, payload, user_id=user_id, model=cache_model)
             metrics.record_cache_write()
         except Exception as e:
             logger.warning("[cache] write_failed err=%s", e)
@@ -211,6 +211,31 @@ async def generate_response(message: str, request_id: str, model_override: str |
         "fallback_used": True,
         "latency_ms":    (time.monotonic() - total_start) * 1000,
     }
+
+
+# The answer cache key covers the account, message, model, system prompt and this many
+# recent messages. Anything else the model sees is not in the key.
+_CACHE_HISTORY_TAIL = 4
+
+
+def _is_cacheable(
+    *, user_id, history, model_params, image_b64, file_ids, file_chunks,
+    memory_sheet, project_summary, history_summary, retrieved_chunks,
+    graph_context, graph_facts, active_goals, recent_insights, last_session,
+    pictures=(),
+) -> bool:
+    """True only when the cache key covers everything the model will see.
+
+    Memory, files and other personal context change between turns and are not in the key.
+    """
+    if user_id is None or len(history or []) > _CACHE_HISTORY_TAIL:
+        return False
+    return not any((
+        model_params, image_b64, file_ids, file_chunks,
+        memory_sheet, project_summary, history_summary, retrieved_chunks,
+        graph_context, graph_facts, active_goals, recent_insights, last_session,
+        pictures,   # also keeps a picture's words out of Redis
+    ))
 
 
 async def generate_stream(
@@ -243,15 +268,22 @@ async def generate_stream(
     query_emb:        list | None       = None,
     embed_status:     str               = "ok",
 ):
-    # Cache excludes file/image/custom-params requests; history + model included in key
-    use_cache = not file_chunks and not image_b64 and not model_params
-    history_tail  = "\n".join(m["content"] for m in (history or [])[-4:])
+    use_cache = not _needs_memory_tool(message) and _is_cacheable(
+        user_id=user_id, history=history, model_params=model_params, image_b64=image_b64,
+        file_ids=file_ids, file_chunks=file_chunks, memory_sheet=memory_sheet,
+        project_summary=project_summary, history_summary=history_summary,
+        retrieved_chunks=retrieved_chunks, graph_context=graph_context,
+        graph_facts=graph_facts, active_goals=active_goals,
+        recent_insights=recent_insights, last_session=last_session,
+    )
+    history_tail  = "\n".join(m["content"] for m in (history or [])[-_CACHE_HISTORY_TAIL:])
     cache_model   = model_override or ""
     cache_sysprompt = system_prompt or ""
 
     if use_cache:
         cached = await get_cached_response(
             message,
+            user_id=user_id,
             model=cache_model,
             history_tail=history_tail,
             system_prompt=cache_sysprompt,
@@ -671,6 +703,8 @@ async def generate_stream(
                             _drive_file_name = result[4:result.index(" ---")]
 
                     yield {"type": "tool_result", "name": fn_name, "content": result[:500]}
+                    # Tool output is live and often private, so this answer is not saved.
+                    use_cache = False
                     tool_messages.append({"role": "assistant", "tool_calls": [tc]})
                     tool_messages.append({"role": "tool", "tool_call_id": tc["id"], "content": result[:12000]})
 
@@ -701,6 +735,7 @@ async def generate_stream(
                 try:
                     await set_cached_response(
                         message, payload,
+                        user_id=user_id,
                         # key must mirror the read side (model_override or ""), not the
                         # routed model — otherwise auto-routed requests can never hit
                         model=cache_model,

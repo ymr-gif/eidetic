@@ -8,13 +8,14 @@ from functools import lru_cache
 
 import psutil
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import text
 
 import llm.client as llm_client
 import config
+from auth.security import get_current_user, require_role
 from llm.circuit_breaker import record_failure, _THRESHOLD
 from llm.model_extras import apply_request_extras
 from core.db import AsyncSessionLocal
@@ -181,7 +182,7 @@ async def health():
     }
 
 
-@router.get("/breakers")
+@router.get("/breakers", dependencies=[Depends(get_current_user)])
 async def breakers():
     """Per-model circuit-breaker state for the frontend telemetry strip.
 
@@ -242,8 +243,8 @@ def _get_uptime() -> str:
     return f"{days}d {hours}h {minutes}m"
 
 
-@router.get("/system/hardware")
-@router.get("/hardware")
+@router.get("/system/hardware", dependencies=[Depends(require_role("admin"))])
+@router.get("/hardware", dependencies=[Depends(require_role("admin"))])
 async def hardware():
     freq = psutil.cpu_freq()
     mem = psutil.virtual_memory()

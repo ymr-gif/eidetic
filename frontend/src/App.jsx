@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import Chat from './components/Chat'
+import { apiCall } from './lib/api.js'
 
 const s = {
   page:  { display:'flex', alignItems:'center', justifyContent:'center', height:'100vh' },
@@ -9,6 +10,7 @@ const s = {
   form:  { display:'flex', flexDirection:'column', gap:'0.8rem' },
   input: { padding:'0.6rem 0.85rem', border:'1px solid #2a4160', borderRadius:'3px', background:'#0a0f16', color:'#e9f1f9', fontSize:'14px', fontFamily:"'IBM Plex Sans',sans-serif", outline:'none' },
   btn:   { padding:'0.65rem', background:'rgba(242,163,60,0.12)', color:'#f2a33c', border:'1px solid #f2a33c', borderRadius:'3px', cursor:'pointer', fontWeight:600, fontSize:'11px', fontFamily:"'IBM Plex Mono',ui-monospace,monospace", letterSpacing:'0.12em', textTransform:'uppercase' },
+  link:  { background:'none', border:'none', color:'#8ba3bd', cursor:'pointer', fontSize:'13px', padding:0 },
   err:   { color:'#e5534b', fontSize:'13px' },
   pwWrap:{ position:'relative', display:'flex', alignItems:'center' },
   eye:   { position:'absolute', right:'0.55rem', background:'none', border:'none', color:'#8ba3bd', cursor:'pointer', padding:'0.2rem', display:'flex', alignItems:'center', lineHeight:0 },
@@ -58,14 +60,33 @@ export default function App() {
   const [token, setToken] = useState(localStorage.getItem('nim_token') || '')
   const [error, setError] = useState('')
   const [showPw, setShowPw] = useState(false)
+  const [mode, setMode] = useState('login') // or 'register'
+  const [busy, setBusy] = useState(false)
 
   if (window.location.pathname !== '/') {
     return <NotFound />
   }
 
-  async function handleLogin(e) {
+  async function handleRegister(e) {
     e.preventDefault()
     const fd = new FormData(e.target)
+    const invite = (fd.get('invite_token') || '').trim()
+    setBusy(true); setError('')
+    const res = await apiCall('', 'POST', '/api/auth/register', {
+      username: fd.get('username').trim(), password: fd.get('password'),
+      ...(invite ? { invite_token: invite } : {}),
+    })
+    if (res.ok) await signIn(fd)
+    else setError(res.error)
+    setBusy(false)
+  }
+
+  function handleLogin(e) {
+    e.preventDefault()
+    return signIn(new FormData(e.target))
+  }
+
+  async function signIn(fd) {
     try {
       const res = await fetch('/api/auth/token', {
         method: 'POST',
@@ -78,6 +99,7 @@ export default function App() {
         return
       }
       const { access_token } = await res.json()
+      localStorage.removeItem('nim_active_conv')   // may be the last visitor's chat
       localStorage.setItem('nim_token', access_token)
       setToken(access_token)
       setError('')
@@ -88,7 +110,14 @@ export default function App() {
 
   function handleLogout() {
     localStorage.removeItem('nim_token')
+    localStorage.removeItem('nim_active_conv')
     setToken('')
+  }
+
+  // the server no longer accepts this sign-in
+  function handleSignedOut() {
+    handleLogout()
+    setError('You were signed out. Demo accounts are cleared after 2 hours without use.')
   }
 
   if (!token) {
@@ -97,12 +126,12 @@ export default function App() {
         <div style={s.box}>
           <h2 style={s.h2}>Eidetic</h2>
           <div style={s.sub}>AI memory platform · routing console</div>
-          <form onSubmit={handleLogin} style={s.form}>
+          <form onSubmit={mode === 'login' ? handleLogin : handleRegister} style={s.form}>
             <input name="username" placeholder="Username" required style={s.input}
                    autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username" />
             <div style={s.pwWrap}>
               <input name="password" type={showPw ? 'text' : 'password'} placeholder="Password" required
-                     autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="current-password"
+                     autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                      style={{ ...s.input, width:'100%', boxSizing:'border-box', paddingRight:'2.4rem' }} />
               <button type="button" onClick={() => setShowPw(v => !v)} style={s.eye}
                       aria-label={showPw ? 'Hide password' : 'Show password'}
@@ -110,13 +139,20 @@ export default function App() {
                 <EyeIcon off={showPw} />
               </button>
             </div>
+            {mode === 'register' && (
+              <input name="invite_token" placeholder="Invite code (if you have one)" style={s.input}
+                     autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" />
+            )}
             {error && <p style={s.err}>{error}</p>}
-            <button type="submit" style={s.btn}>Sign in</button>
+            <button type="submit" disabled={busy} style={s.btn}>{mode === 'login' ? 'Sign in' : busy ? 'Creating…' : 'Create account'}</button>
+            <button type="button" onClick={() => { setMode(m => m === 'login' ? 'register' : 'login'); setError('') }} style={s.link}>
+              {mode === 'login' ? 'Create account' : 'Back to sign in'}
+            </button>
           </form>
         </div>
       </div>
     )
   }
 
-  return <Chat token={token} onLogout={handleLogout} />
+  return <Chat token={token} onLogout={handleLogout} onSignedOut={handleSignedOut} />
 }

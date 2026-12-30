@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth.security import get_current_user
 from core.db import get_db
-from models import User, UserGoal
+from models import Conversation, User, UserGoal
 
 router = APIRouter(prefix="/goals", tags=["goals"])
 logger = logging.getLogger("goals")
@@ -130,11 +130,14 @@ async def link_conversation(
     if not g or g.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Not found")
 
+    conv = await db.get(Conversation, cid)
+    if not conv or conv.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Not found")
+
     ids = g.linked_conversation_ids or []
     sid = str(cid)
     if sid not in ids:
-        ids.append(sid)
-        g.linked_conversation_ids = ids
+        g.linked_conversation_ids = [*ids, sid]  # a new list: a changed old one is not saved
         await db.commit()
 
     return _row(g)

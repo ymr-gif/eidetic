@@ -123,7 +123,8 @@ trivially.
 BASE=https://eidetic.work   # or https://eidetic.cabucosyamierzane.workers.dev — same Worker
 
 curl -s -o /dev/null -w '%{http_code}\n' "$BASE/"          # 200
-curl -s -o /dev/null -w '%{http_code}\n' "$BASE/api/docs"  # 200
+curl -s -o /dev/null -w '%{http_code}\n' "$BASE/api/health"  # 200
+curl -s -o /dev/null -w '%{http_code}\n' "$BASE/api/docs"  # 404 on purpose
 curl -s "$BASE/__status"                                    # {"up":true,"last_seen":"..."}
 ```
 

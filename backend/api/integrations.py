@@ -1,9 +1,10 @@
 import json
 import logging
+import secrets
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Response, status
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -33,6 +34,7 @@ logger = logging.getLogger("api.integrations")
 _VALID_TYPES = frozenset({"google_drive", "google_calendar", "gmail", "notion", "github"})
 
 STATE_TTL = 600
+STATE_COOKIE = "intg_state"  # ties the sign-in to the browser that began it
 
 # ── Schemas ────────────────────────────────────────────────────────────────────
 
@@ -218,6 +220,7 @@ async def _sync_inline(source_id: str):
 
 @router.get("/oauth/start")
 async def oauth_start(
+    response: Response,
     connector_type: str = Query(pattern=r"^(google_drive|google_calendar|gmail|notion|github)$"),
     current_user: User = Depends(get_current_user),
 ):
@@ -242,6 +245,11 @@ async def oauth_start(
         json.dumps({"user_id": current_user.id, "connector_type": connector_type}),
     )
 
+    # Lax: the provider sends the browser back with a plain link, and the cookie must come along
+    response.set_cookie(
+        STATE_COOKIE, state, max_age=STATE_TTL, httponly=True, samesite="lax", path="/",
+        secure=config.INTEGRATION_REDIRECT_BASE.startswith("https://"),
+    )
     auth_url = conn_cls.get_auth_url(state)
     return {"url": auth_url}
 
@@ -250,12 +258,15 @@ async def oauth_start(
 async def oauth_callback(
     code: str = Query(...),
     state: str = Query(...),
+    intg_state: str | None = Cookie(default=None),
     db: AsyncSession = Depends(get_db),
 ):
+    if not secrets.compare_digest((intg_state or "").encode(), state.encode()):
+        return _sorry("This sign-in was not started in this browser. Go back to Eidetic and press Connect again.")
     redis = await get_redis()
     raw = await redis.get(f"intg:state:{state}")
     if not raw:
-        raise HTTPException(status_code=400, detail="Invalid or expired state")
+        return _sorry("This sign-in took too long or was already used. Go back to Eidetic and press Connect again.")
     await redis.delete(f"intg:state:{state}")
 
     stored = json.loads(raw)
@@ -295,7 +306,9 @@ async def oauth_callback(
         db.add(src)
     await db.commit()
 
-    return HTMLResponse(content=HTML_RESPONSE)
+    done = HTMLResponse(content=HTML_RESPONSE)
+    done.delete_cookie(STATE_COOKIE, path="/")
+    return done
 
 
 # ── Calendar execute endpoint ──────────────────────────────────────────────────
@@ -346,6 +359,11 @@ async def calendar_execute(
         raise HTTPException(status_code=400, detail=str(e))
 
     return {"ok": True, "summary": result}
+
+
+def _sorry(text: str) -> HTMLResponse:
+    """Google sends the browser straight to the callback, so a person reads the answer as a page."""
+    return HTMLResponse(f'<!DOCTYPE html>\n<html><body><p role="alert">{text}</p></body></html>', status_code=400)
 
 
 HTML_RESPONSE = """

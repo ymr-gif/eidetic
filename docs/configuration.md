@@ -22,6 +22,7 @@ See `.env.example` for all variables. Commonly changed:
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — | Shared Google OAuth app (Drive + Calendar + Gmail) |
 | `NOTION_CLIENT_ID` / `NOTION_CLIENT_SECRET` | — | Notion OAuth app |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | — | GitHub OAuth app |
+| `LOGIN_MAX_FAILURES` / `LOGIN_FAILURE_WINDOW_SEC` | `0` / `900` | Wrong passwords allowed per caller and name in the window; `0` = no pause |
 | `IMAGE_OCR_ENABLED` | `false` | CPU PaddleOCR for images + scanned PDFs |
 | `VOICE_ENABLED` | `false` | Enable `POST /api/transcribe` voice input |
 

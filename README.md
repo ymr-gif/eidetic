@@ -44,8 +44,8 @@ status page telling you when it was last seen, rather than a dead link.
 - **Graph memory.** Entities and relations extracted after each reply into a per-user Neo4j graph.
 - **Agent tool loop.** Native function calling over file, graph, memory, web search and
   URL-fetch tools. Memory writes and calendar writes wait for the user to confirm.
-- **Operations.** Per-user spend caps, invite-gated registration, an admin audit log,
-  Prometheus metrics with a Grafana dashboard, and daily database backups.
+- **Operations.** Per-user spend caps, invite-gated registration, an optional pause after
+  repeated wrong passwords, an admin audit log, Prometheus metrics with a Grafana dashboard, and daily database backups.
 
 Thresholds, the full tool table and everything else: [docs/features.md](docs/features.md).
 

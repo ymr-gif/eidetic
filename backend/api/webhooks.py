@@ -1,3 +1,4 @@
+import json
 import logging
 import uuid
 
@@ -10,10 +11,16 @@ from core.arq_pool import get_arq_pool
 from core.db import get_db
 from auth.security import get_current_user
 from models import User, WebhookEvent
+from rate_limiter import window
 
 logger = logging.getLogger("api.webhooks")
 
 VALID_EVENT_TYPES = frozenset({"file.uploaded", "reminder", "external.data"})
+
+
+# One event is a short note.
+MAX_PAYLOAD_CHARS = 20_000
+EVENTS_PER_MINUTE = 30
 
 
 class WebhookPayload(BaseModel):
@@ -38,6 +45,9 @@ async def receive_webhook(
     if body.event_type not in VALID_EVENT_TYPES:
         raise HTTPException(status_code=422, detail=f"Unknown event_type: {body.event_type}")
 
+    if len(json.dumps(body.payload)) > MAX_PAYLOAD_CHARS:
+        raise HTTPException(status_code=413, detail="Payload too large")
+
     result = await db.execute(
         select(User).where(User.webhook_token == user_token)
     )
@@ -46,6 +56,9 @@ async def receive_webhook(
         raise HTTPException(status_code=404, detail="Invalid webhook token")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="User is inactive")
+
+    if await window.hit(f"rate:webhook:user:{user.id}", EVENTS_PER_MINUTE, 60) > EVENTS_PER_MINUTE:
+        raise HTTPException(status_code=429, detail="Too many events, try again in a minute")
 
     event = WebhookEvent(
         user_id=user.id,

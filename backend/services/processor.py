@@ -269,9 +269,16 @@ def chunk_text(text: str) -> list[str]:
     return _merge_with_overlap(_split_semantic(text), CHUNK_SIZE, CHUNK_OVERLAP)
 
 
+_MAX_PAGE_BYTES = 5_000_000
+
+
 async def extract_url_text(url: str) -> tuple[str, str]:
-    """Fetch URL, extract readable text. Returns (text, title)."""
-    import httpx
+    """Fetch a public URL, extract readable text. Returns (text, title).
+
+    Goes through `fetch_public`, so an address inside the server's own network
+    is refused, also when a public page redirects to one.
+    """
+    from llm.tools.fetch_url import fetch_public
     try:
         from bs4 import BeautifulSoup
     except ImportError:
@@ -279,11 +286,9 @@ async def extract_url_text(url: str) -> tuple[str, str]:
         return "", url
 
     try:
-        async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
-            resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
-            resp.raise_for_status()
+        _, resp, body = await fetch_public(url, max_bytes=_MAX_PAGE_BYTES)
 
-        soup  = BeautifulSoup(resp.text, "lxml")
+        soup  = BeautifulSoup(body, "lxml", from_encoding=resp.charset_encoding)
         title = (soup.find("title") or {}).get_text(strip=True) if soup.find("title") else url
 
         for tag in soup(["script", "style", "nav", "footer", "header", "noscript"]):

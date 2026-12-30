@@ -46,16 +46,16 @@ def test_normalize_lowercase():
 
 
 def test_make_key_deterministic():
-    assert make_key("hello") == make_key("hello")
+    assert make_key("hello", user_id=1) == make_key("hello", user_id=1)
 
 
 def test_make_key_different_inputs():
-    assert make_key("hello") != make_key("world")
+    assert make_key("hello", user_id=1) != make_key("world", user_id=1)
 
 
 def test_make_key_format():
-    key = make_key("test")
-    assert len(key) == 64  # sha256 hex digest
+    key = make_key("test", user_id=1)
+    assert len(key.rsplit(":", 1)[1]) == 64  # sha256 hex digest
 
 
 # ── auth / password hashing ───────────────────────────────────────────────────
@@ -86,6 +86,7 @@ def _clear():
     cb._failures.clear()
     cb._open.clear()
     cb._open_time.clear()
+    cb._unhealthy_since.clear()
 
 
 def test_circuit_breaker_closed_initially():
@@ -106,6 +107,48 @@ def test_circuit_breaker_resets_on_success():
     asyncio.run(cb.record_failure("test-model"))
     cb.record_success("test-model")
     assert cb.is_open("test-model") is False
+
+
+# ── unhealthy_since (used by auto-promotion) ──────────────────────────────
+
+def test_unhealthy_since_none_when_never_failed():
+    _clear()
+    assert cb.unhealthy_since("fresh-model") is None
+
+
+def test_unhealthy_since_set_on_first_failure():
+    _clear()
+    asyncio.run(cb.record_failure("test-model"))
+    assert cb.unhealthy_since("test-model") is not None
+
+
+def test_unhealthy_since_not_overwritten_by_later_failures():
+    """Downtime counts from the first failure: a later one must not reset it."""
+    _clear()
+    asyncio.run(cb.record_failure("test-model"))
+    first = cb.unhealthy_since("test-model")
+    asyncio.run(cb.record_failure("test-model"))
+    assert cb.unhealthy_since("test-model") == first
+
+
+def test_unhealthy_since_cleared_by_record_success():
+    _clear()
+    asyncio.run(cb.record_failure("test-model"))
+    cb.record_success("test-model")
+    assert cb.unhealthy_since("test-model") is None
+
+
+def test_unhealthy_since_survives_is_open_cooldown_reset():
+    """The 90s auto-reset clears `_failures` but must keep `_unhealthy_since`:
+    auto-promotion needs the whole downtime of a model that keeps failing."""
+    _clear()
+    asyncio.run(cb.record_failure("test-model"))
+    first = cb.unhealthy_since("test-model")
+    cb._open["test-model"] = True
+    cb._open_time["test-model"] = 0.0  # the 90s cooldown has expired
+    assert cb.is_open("test-model") is False   # triggers the reset path
+    assert cb._failures.get("test-model", 0) == 0
+    assert cb.unhealthy_since("test-model") == first
 
 
 # ── config guards ─────────────────────────────────────────────────────────────

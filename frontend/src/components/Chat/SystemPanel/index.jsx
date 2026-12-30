@@ -37,7 +37,7 @@ export default function SystemPanel() {
     <div style={s.toolLogPanel}>
       <div style={s.toolLogHdr}>
         <span style={s.toolLogTitle}>System</span>
-        <button onClick={load} disabled={loading} style={s.refreshBtn}>{loading ? '…' : '↻'}</button>
+        <button onClick={load} disabled={loading} style={s.refreshBtn}>{loading ? '…' : 'Refresh'}</button>
       </div>
       <div style={s.toolLogBody}>
         {SOURCES.map(([name]) => {

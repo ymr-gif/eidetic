@@ -18,8 +18,8 @@ export default function ModelCatalogPanel() {
     <div style={s.dockPane}>
       <div style={s.modelsHdr}>
         <div style={s.modelsTitleRow}>
-          <span style={s.modelsTitle}>◇ Model Catalog</span>
-          <button onClick={reload} style={s.refreshBtn} disabled={loading}>{loading ? '…' : '↻'}</button>
+          <span style={s.modelsTitle}>Models</span>
+          <button onClick={reload} style={s.refreshBtn} disabled={loading}>{loading ? '…' : 'Refresh'}</button>
         </div>
         <div style={s.modelsFilterRow}>
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search id or label…"
@@ -30,7 +30,7 @@ export default function ModelCatalogPanel() {
         </div>
         <div style={s.modelsScanRow}>
           <button onClick={rescan} disabled={rescanning} style={s.actionBtn}>
-            {rescanning ? 'Queuing…' : '↺ Rescan'}
+            {rescanning ? 'Queuing…' : 'Scan again'}
           </button>
           <span style={s.modelsScanMeta} title={scan.title}>{rescanMsg || scan.text}</span>
         </div>

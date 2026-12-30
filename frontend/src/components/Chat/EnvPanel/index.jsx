@@ -39,7 +39,7 @@ export default function EnvPanel() {
         <span style={s.toolLogTitle}>Server settings</span>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
           <button onClick={reload} disabled={!!busy} style={s.actionBtn}>Reload file</button>
-          <button onClick={load} style={s.refreshBtn}>↻</button>
+          <button onClick={load} style={s.refreshBtn}>Refresh</button>
         </div>
       </div>
       <div style={s.urlRow}>

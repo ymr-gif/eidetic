@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { fmtDate, parseMemory, computeDiff } from '../../lib/chatUtils.js'
+import { fmtDate } from '../../lib/chatUtils.js'
 
 import useConversations from '../../hooks/useConversations.js'
 import useMemory from '../../hooks/useMemory.js'
@@ -30,13 +30,17 @@ import MessageList from './MessageList'
 import Composer from './Composer'
 import { RenameDialog } from './ChatActions.jsx'
 import Protected from './Protected.jsx'
-import SettingsModal from './SettingsModal'
+import SettingsDialog from './SettingsDialog'
+import SearchDialog from './SearchDialog'
+import MemoryDrawer from './MemoryDrawer'
+import { count } from './MemoryDrawer/factLines.js'
+import GraphDialog from './GraphDialog'
+import FilesPanel from './FilesPanel'
 import FileViewer from './FileViewer'
-import OnboardingModal from './OnboardingModal'
-import Dock, { DOCK_GROUPS } from './Dock'
+import Guide from './Guide.jsx'
 import Placeholders from './Placeholders'
-import CommandPalette from './CommandPalette'
 import ModelPicker from './ModelPicker'
+import useDialogs from './useDialogs.js'
 
 export default function Chat({ token, onLogout, onSignedOut }) {
   const [toast, showToast] = useToast()
@@ -60,8 +64,6 @@ export default function Chat({ token, onLogout, onSignedOut }) {
   const voice  = useVoice(token, (text) => conv.setInput(text), showToast)
 
   const [picture, setPicture] = useState(null)
-  const [dockTab, setDockTab] = useState(null)
-  const [dockSub, setDockSub] = useState(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [modelsOpen, setModelsOpen] = useState(false)
   const [lastTtft, setLastTtft] = useState(null)
@@ -85,12 +87,6 @@ export default function Chat({ token, onLogout, onSignedOut }) {
   useEffect(() => { if (resend) { setResend(false); send({ preventDefault() {} }) } }, [resend])
   function retry(text) { conv.setInput(text); setResend(true) }
 
-  function openDock(tab, sub) {
-    setSideOpen(false)
-    setDockTab(tab)
-    setDockSub(sub || DOCK_GROUPS[tab]?.[0]?.[0] || null)
-  }
-
   function selectConv(id) {
     if (id !== conv.activeConvId) setLastTtft(null)
     conv.selectConv(id)
@@ -103,24 +99,16 @@ export default function Chat({ token, onLogout, onSignedOut }) {
     setSideOpen(false)
   }
 
-  function openSettings() {
-    setSideOpen(false)
-    if (conv.activeConvId) settings.setSettingsOpen(true)
-    else openDock('ops')
+  const dialogs = useDialogs({ settings, files, setSideOpen })
+  const { openMemory, openSettings, memTab } = dialogs
+  const factCount = useMemo(() => count(mem.memData).facts, [mem.memData])
+
+  const ctx = { token, conv, mem, settings, files, toolLog, usage, admin, adminModels, insights, modelParams, catalog, search, auto, goals, integ, chosenModelId: act.chosenModelId, onboarding, notificationPrefs, voice, importRef, selectConv, pickModel: act.pickModel, openModels: () => setModelsOpen(true), handleAcceptWrite: act.handleAcceptWrite, handleDismissWrite: act.dismissWrite, showToast, fmtDate }
+
+  const go = {
+    newChat, memory: openMemory, settings: openSettings, signOut: onLogout,
+    graph: () => dialogs.setGraphOpen(true), files: dialogs.openFiles,
   }
-
-  const sections        = useMemo(() => parseMemory(mem.memData?.content), [mem.memData?.content])
-  const projectSections = useMemo(() => parseMemory(mem.memData?.project_summary), [mem.memData?.project_summary])
-  const hasMemory       = useMemo(() => mem.memData?.content?.trim() || mem.memData?.project_summary?.trim(), [mem.memData])
-  const panelSlide      = 'translateX(0)' // legacy; panels render inside the dock now
-  const wordCount       = useMemo(() => hasMemory ? ((mem.memData.content||'')+' '+(mem.memData.project_summary||'')).split(/\s+/).filter(Boolean).length : 0, [hasMemory, mem.memData])
-  const diffTarget      = useMemo(() => mem.diffIdx !== null ? mem.memHistory[mem.diffIdx] : null, [mem.diffIdx, mem.memHistory])
-  const diffLines       = useMemo(() => diffTarget ? computeDiff((diffTarget.content||'')+'\n'+(diffTarget.project_summary||''), (mem.memData?.content||'')+'\n'+(mem.memData?.project_summary||'')) : [], [diffTarget, mem.memData])
-
-  const factCount = useMemo(() => ((mem.memData?.content || '') + '\n' + (mem.memData?.project_summary || ''))
-    .split('\n').filter(l => l.trim() && !/^\s*\[[A-Z]+\]\s*$/.test(l)).length, [mem.memData])
-
-  const ctx = { token, conv, mem, settings, files, toolLog, usage, admin, adminModels, insights, modelParams, catalog, search, auto, goals, integ, chosenModelId: act.chosenModelId, onboarding, notificationPrefs, voice, hasMemory, sections, projectSections, wordCount, panelSlide, diffTarget, diffLines, importRef, selectConv, pickModel: act.pickModel, openModels: () => setModelsOpen(true), handleAcceptWrite: act.handleAcceptWrite, handleDismissWrite: act.dismissWrite, showToast, fmtDate }
 
   useEffect(() => {
     function onKey(e) {
@@ -140,18 +128,18 @@ export default function Chat({ token, onLogout, onSignedOut }) {
 
   return (
     <PanelPropsCtx.Provider value={ctx}>
-      <div id="app" className={sideOpen ? 'side-open' : ''}>
+      <div id="app" className={[sideOpen && 'side-open', memTab && 'mem-open'].filter(Boolean).join(' ')}>
         <Sidebar conv={conv} username={act.me?.username} fileCount={files.libFiles?.length}
           onOpen={selectConv} onNew={newChat}
           onSearch={() => { setSideOpen(false); setPaletteOpen(true) }}
-          onFiles={() => openDock('files')}
-          onRename={setRenaming} onSettings={openSettings} onProtected={() => setProtectedOpen(true)}
+          onFiles={dialogs.openFiles}
+          onRename={setRenaming} onSettings={() => openSettings('account')} onProtected={() => setProtectedOpen(true)}
           onSignOut={onLogout} onClose={() => setSideOpen(false)} />
 
         <main id="main" className={empty ? 'empty' : ''} tabIndex={-1}>
-          <Head conv={conv} factCount={factCount} unread={insights.unreadCount} memOpen={dockTab === 'mind'}
-            onMemory={() => dockTab === 'mind' ? setDockTab(null) : openDock('mind', 'memory')}
-            onMenu={() => setSideOpen(true)} onRename={setRenaming} onSettings={openSettings}
+          <Head conv={conv} factCount={factCount} unread={insights.unreadCount} memOpen={!!memTab}
+            onMemory={() => memTab ? dialogs.setMemTab(null) : openMemory('facts')}
+            onMenu={() => setSideOpen(true)} onRename={setRenaming} onSettings={() => openSettings('chat')}
             onProtected={() => setProtectedOpen(true)} />
           {trouble && <div id="trouble" role="status">{trouble}</div>}
           <div id="scroll">
@@ -162,6 +150,7 @@ export default function Chat({ token, onLogout, onSignedOut }) {
           </div>
           <div id="foot">
             <div id="sugg">
+              <Guide />
               {conv.proactive && (
                 <div className="col"><div className="card" role="status">
                   <p className="wrap">{conv.proactive}</p>
@@ -172,28 +161,22 @@ export default function Chat({ token, onLogout, onSignedOut }) {
             <Composer conv={conv} files={files} catalog={catalog} modelParams={modelParams} voice={voice} send={send}
               picture={picture} setPicture={setPicture} chosen={act.chosenModel} down={act.chosenModelDown} locked={!!act.lock}
               onPickModel={act.pickModel} onOpenModels={() => setModelsOpen(true)}
-              onPickFiles={() => openDock('files')} onError={showToast} />
+              onPickFiles={dialogs.openFiles} onError={showToast} />
             <Placeholders emptyChat={conv.messages.length === 0} onPick={conv.setInput} />
             <div id="noteslot"><div className="note" role="status">{toast}</div></div>
           </div>
         </main>
 
-        {dockTab && (
-          <div style={{ display: 'flex', minHeight: 0, position: 'relative', zIndex: 16 }}>
-            <Dock tab={dockTab} sub={dockSub} setTab={t => t ? openDock(t) : setDockTab(null)} setSub={setDockSub} userRole={userRole} />
-          </div>
-        )}
+        {memTab && <MemoryDrawer tab={memTab} setTab={dialogs.setMemTab} onClose={() => dialogs.setMemTab(null)} onGraph={() => dialogs.setGraphOpen(true)} />}
       </div>
 
-      {settings.settingsOpen && (
-        <div className="veil" onClick={() => settings.setSettingsOpen(false)} />
-      )}
-      <SettingsModal />
+      <SettingsDialog tab={dialogs.settingsTab} setTab={dialogs.setSettingsTab} userRole={userRole} ttft={lastTtft} />
+      {dialogs.graphOpen && <GraphDialog onClose={() => dialogs.setGraphOpen(false)} />}
+      <FilesPanel />
       <FileViewer />
       <ModelPicker open={modelsOpen} onClose={() => setModelsOpen(false)} catalog={catalog}
         currentId={act.chosenModelId} onPick={id => { modelParams.setCompareMode(false); act.pickModel(id) }} />
-      <OnboardingModal />
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} openDock={openDock} onLogout={onLogout} onToast={showToast} />
+      {paletteOpen && <SearchDialog onClose={() => setPaletteOpen(false)} go={go} />}
       {renaming && <RenameDialog chat={renaming} conv={conv} onClose={() => setRenaming(null)} />}
       {protectedOpen && <Protected onClose={() => setProtectedOpen(false)} />}
     </PanelPropsCtx.Provider>

@@ -28,20 +28,13 @@ export default function IntegrationsPanel() {
     marginTop: '0.5rem',
   }
 
-  const connectorIcon = {
-    google_drive: '📁',
-    google_calendar: '📅',
-    gmail: '📧',
-    notion: '📝',
-    github: '💻',
-  }
 
   return (
     <div style={panelStyle}>
       <div style={s.toolLogHdr}>
         <span style={s.toolLogTitle}>Integrations</span>
         <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-          <button onClick={loadSources} style={s.refreshBtn} disabled={loading}>{loading ? '…' : '↻'}</button>
+          <button onClick={loadSources} style={s.refreshBtn} disabled={loading}>{loading ? '…' : 'Refresh'}</button>
         </div>
       </div>
 
@@ -72,7 +65,6 @@ export default function IntegrationsPanel() {
               return (
                 <div key={src.id} style={{ ...s.toolLogRow, marginBottom: '8px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <span style={{ fontSize: '1rem' }}>{connectorIcon[src.connector_type] || '🔌'}</span>
                     <span style={{ flex: 1, fontSize: '17px', color: 'var(--panel)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {CONNECTOR_LABELS[src.connector_type] || src.connector_type}
                     </span>
@@ -100,7 +92,7 @@ export default function IntegrationsPanel() {
                   <div style={{ display: 'flex', gap: '0.3rem', marginTop: '0.4rem', alignItems: 'center' }}>
                     <button onClick={() => syncSource(src.id)} disabled={syncing.has(src.id)}
                       style={{ ...s.attachBtn, fontSize:'14px', color: GRN, borderColor: 'color-mix(in srgb, var(--quiet) 40%, transparent)' }}>
-                      {syncing.has(src.id) ? '…' : '⟳ Sync'}
+                      {syncing.has(src.id) ? '…' : 'Sync'}
                     </button>
                     {(src.status === 'active' || src.status === 'paused') && (
                       <button style={{ ...s.attachBtn, fontSize:'14px' }}
@@ -116,7 +108,7 @@ export default function IntegrationsPanel() {
                     </button>
                     <div style={{ flex: 1 }} />
                     <button onClick={() => { if (window.confirm('Remove this integration?')) deleteSource(src.id) }}
-                      style={s.delBtn}>🗑</button>
+                      style={s.delBtn}>Delete</button>
                   </div>
                   {edit?.id === src.id && (
                     <div>
@@ -147,10 +139,9 @@ export default function IntegrationsPanel() {
           return (
             <div key={type} style={{ ...s.toolLogRow, marginBottom: '6px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span style={{ fontSize: '1rem' }}>{connectorIcon[type] || '🔌'}</span>
                 <span style={{ flex: 1, fontSize: '16px', color: FG2, fontWeight: 600 }}>{CONNECTOR_LABELS[type]}</span>
                 {connected ? (
-                  <span style={{ ...s.statusBadge, color: GRN, borderColor: GRN }}>Connected ✓</span>
+                  <span style={{ ...s.statusBadge, color: GRN, borderColor: GRN }}>Connected</span>
                 ) : (
                   <button onClick={() => startOAuth(type)}
                     style={{ ...s.attachBtn, fontSize:'14px', color: CYN, borderColor: `color-mix(in srgb, var(--quiet) 40%, transparent)` }}>
@@ -168,7 +159,6 @@ export default function IntegrationsPanel() {
             {upcoming.map(type => (
               <div key={type} style={{ ...s.toolLogRow, marginBottom: '6px', opacity: 0.6 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <span style={{ fontSize: '1rem' }}>{connectorIcon[type] || '🔌'}</span>
                   <span style={{ flex: 1, fontSize: '16px', color: FG4, fontWeight: 600 }}>{CONNECTOR_LABELS[type]}</span>
                   <span style={{ ...s.statusBadge, color: FG4, borderColor: LINE2 }}>Soon</span>
                 </div>

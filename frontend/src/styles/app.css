@@ -11,3 +11,16 @@
 .det summary{cursor:pointer;min-height:28px}
 #box .chip{max-width:100%}
 .tune .row{margin:0}
+.mem>.pb{flex:1;overflow:auto;padding:0 18px 18px}
+.mem .mem-back{display:none}
+@media (max-width:640px){.mem .mem-back{display:inline-flex}.mem .mem-x{display:none}}
+.menu-foot{margin:4px 10px}
+.li.block{display:block}
+.pb>form>.f:first-child{margin-top:4px}
+.gform{align-items:flex-end}
+.gform .f{flex:1 1 160px;margin:0}
+.gwrap{--ind:18px}
+.gwrap .wire{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.gn{margin-left:calc(var(--ind)*var(--depth,0));max-width:calc(100% - var(--ind)*var(--depth,0))}
+@container (min-width:760px){.gwrap{--ind:0px}}
+.gside p{margin:4px 0}

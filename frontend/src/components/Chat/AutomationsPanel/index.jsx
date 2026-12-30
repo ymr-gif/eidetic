@@ -6,8 +6,8 @@ import ActionNote from '../ActionNote'
 const PRESETS = ['daily', 'weekly', 'monthly']
 
 function runStatus(run) {
-  if (run.status === 'success') return { color: GRN, label: '✓' }
-  if (run.status === 'error')   return { color: RED, label: '✗' }
+  if (run.status === 'success') return { color: GRN, label: 'Done' }
+  if (run.status === 'error')   return { color: RED, label: 'Failed' }
   return { color: FG3, label: '…' }
 }
 
@@ -33,10 +33,10 @@ export default function AutomationsPanel() {
   return (
     <div style={s.toolLogPanel}>
       <div style={s.toolLogHdr}>
-        <span style={s.toolLogTitle}>⏱ Automations</span>
+        <span style={s.toolLogTitle}>Automations</span>
         <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
           <button onClick={openCreate} style={{ ...s.actionBtn, color: CYN, borderColor: `color-mix(in srgb, var(--quiet) 40%, transparent)`, padding: '0.2rem 0.6rem' }}>+ New</button>
-          <button onClick={loadSchedules} style={s.refreshBtn} disabled={schedulesLoading}>{schedulesLoading ? '…' : '↻'}</button>
+          <button onClick={loadSchedules} style={s.refreshBtn} disabled={schedulesLoading}>{schedulesLoading ? '…' : 'Refresh'}</button>
         </div>
       </div>
 
@@ -44,7 +44,7 @@ export default function AutomationsPanel() {
         <div style={{ position: 'absolute', inset: 0, background: 'var(--panel-2)', zIndex: 2, display: 'flex', flexDirection: 'column' }}>
           <div style={s.toolLogHdr}>
             <span style={s.toolLogTitle}>{editTarget ? 'Edit Schedule' : 'New Schedule'}</span>
-            <button onClick={() => setFormOpen(false)} style={s.closeBtn}>✕</button>
+            <button onClick={() => setFormOpen(false)} style={s.closeBtn}>Cancel</button>
           </div>
           <div style={{ flex: 1, overflowY: 'auto', padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             <div>
@@ -109,22 +109,22 @@ export default function AutomationsPanel() {
             </div>
             <div style={{ display: 'flex', gap: '0.3rem', marginTop: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
               <button onClick={() => toggleActive(sc)} style={{ ...s.attachBtn, ...(sc.is_active ? s.attachedBtn : {}), fontSize:'14px' }}>
-                {sc.is_active ? '● Active' : '○ Paused'}
+                {sc.is_active ? 'Active' : 'Paused'}
               </button>
               <button onClick={() => triggerRun(sc.id)} disabled={triggeringId === sc.id}
                 style={{ ...s.attachBtn, fontSize:'14px', color: GRN, borderColor: 'color-mix(in srgb, var(--quiet) 40%, transparent)' }}>
-                {triggeringId === sc.id ? '…' : '▶ Run'}
+                {triggeringId === sc.id ? '…' : 'Run now'}
               </button>
               <button onClick={() => toggleExpanded(sc.id)} style={{ ...s.attachBtn, fontSize:'14px' }}>
-                {expandedId === sc.id ? '▲ Runs' : '▼ Runs'}
+                {expandedId === sc.id ? 'Hide runs' : 'Runs'}
               </button>
               <div style={{ flex: 1 }} />
               <button onClick={() => openEdit(sc)} style={{ ...s.actionBtn, fontSize:'14px' }}>Edit</button>
-              <button onClick={() => deleteSchedule(sc.id)} style={{ ...s.delBtn, fontSize:'14px' }}>🗑</button>
+              <button onClick={() => deleteSchedule(sc.id)} style={{ ...s.delBtn, fontSize:'14px' }}>Delete</button>
             </div>
             {expandedId === sc.id && (
               <div style={{ marginTop: '0.5rem', borderTop: `1px solid ${LINE}`, paddingTop: '0.4rem' }}>
-                <button onClick={() => loadRuns(sc.id)} disabled={!!runsLoading[sc.id]} style={{ ...s.attachBtn, fontSize:'14px' }}>↻ Refresh runs</button>
+                <button onClick={() => loadRuns(sc.id)} disabled={!!runsLoading[sc.id]} style={{ ...s.attachBtn, fontSize:'14px' }}>Refresh runs</button>
                 {runsLoading[sc.id] && <div style={{ fontSize: '14px', color: FG4, textAlign: 'center' }}>Loading…</div>}
                 {!runsLoading[sc.id] && (!runsMap[sc.id] || runsMap[sc.id].length === 0) && (
                   <div style={{ fontSize: '14px', color: FG4, textAlign: 'center' }}>No runs yet</div>

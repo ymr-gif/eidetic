@@ -33,7 +33,7 @@ export default function AuditPanel() {
     <div style={s.toolLogPanel}>
       <div style={s.toolLogHdr}>
         <span style={s.toolLogTitle}>Audit log</span>
-        <button onClick={() => load()} disabled={loading} style={s.refreshBtn}>{loading ? '…' : '↻'}</button>
+        <button onClick={() => load()} disabled={loading} style={s.refreshBtn}>{loading ? '…' : 'Refresh'}</button>
       </div>
       <form onSubmit={e => { e.preventDefault(); load() }} style={{ ...s.urlRow, flexWrap: 'wrap' }}>
         <input value={action} onChange={e => setAction(e.target.value)} placeholder="Action, like env.updated" style={{ ...s.urlInput, flex: '1 1 100px' }} />

@@ -28,7 +28,7 @@ export default function UsagePanel() {
       <div style={s.usageHdr}>
         <span style={s.usageTitle}>$ Token Usage</span>
         <div style={{ display:'flex', gap:'0.4rem', alignItems:'center' }}>
-          <button onClick={() => { loadUsage(); if (usageByChat) loadUsageByChat() }} style={s.refreshBtn} disabled={usageLoading}>{usageLoading ? '…' : '↻'}</button>
+          <button onClick={() => { loadUsage(); if (usageByChat) loadUsageByChat() }} style={s.refreshBtn} disabled={usageLoading}>{usageLoading ? '…' : 'Refresh'}</button>
         </div>
       </div>
       <div style={s.usageBody}>
@@ -62,7 +62,7 @@ export default function UsagePanel() {
         ))}
         <div style={{ marginTop:'1.25rem', borderTop:`1px solid ${LINE}`, paddingTop:'1rem' }}>
           <button onClick={exportAll} disabled={exporting} style={{ ...s.actionBtn, width:'100%', justifyContent:'center', padding:'0.45rem' }}>
-            {exporting ? 'Exporting…' : '⬇ Export All Data'}
+            {exporting ? 'Exporting…' : 'Download everything'}
           </button>
           <div style={{ fontSize:'14px', color:FG5, marginTop:'0.4rem', textAlign:'center' }}>
             ZIP: conversations · files · memory · graph

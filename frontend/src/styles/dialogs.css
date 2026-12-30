@@ -13,6 +13,16 @@
 .set nav{width:190px;flex:none;overflow:auto;padding:0 10px 14px;display:flex;flex-direction:column;gap:2px}
 .set nav button{text-align:left}
 .set .pb h3{margin:22px 0 8px}
+.set .pb{flex:1;min-width:0;overflow:auto}
+.set .pb>form h3:first-child{margin-top:4px}
+.set nav .navhead{padding:12px 10px 4px}
+.set input[type=search]{margin:10px 0 4px}
+.mi.pick{display:block;width:100%;text-align:left}
+.files .li .grow{overflow-wrap:anywhere}
+.files .li img{width:44px;height:44px;object-fit:cover;border-radius:var(--r)}
+.viewer pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:inherit;line-height:1.7}
+.viewer img{display:block;max-width:100%;max-height:60vh;object-fit:contain;margin:0 auto}
+.viewer textarea{min-height:40vh}
 .set .pb h3:first-child{margin-top:4px}
 .li{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--rule-in)}
 .li>.grow{flex:1 1 200px}
@@ -23,3 +33,7 @@ input[type=range]{width:100%;accent-color:var(--btn)}
 .graph{width:100%;height:auto;max-height:46vh}
 .ghost{pointer-events:none}
 .veil{will-change:opacity}.veil>.dlg{will-change:transform}
+.row.gap{margin:10px 0}
+.mi .block{display:block}
+.grouphead{margin:14px 8px 4px}
+.mi.pick[aria-current="true"]{background:var(--sel)}

@@ -30,6 +30,7 @@ from .helpers import (
     _build_stream_context, _check_cost_cap, _extract_model_params,
     _resolve_conversation,
 )
+from .usage_ledger import record_stateless_usage
 from .model_resolve import lock_unavailable_status_event, resolve_compare_models, resolve_effective_model
 from .background import (
     _auto_title, _calculate_tokens_and_cost, _embed_exchange, _estimate_tokens, _generate_proactive,
@@ -100,6 +101,25 @@ def _build_render_meta(ctx: dict, provenance: list[dict]) -> dict:
         "provenance": provenance,
     }
 
+
+_saving: set[asyncio.Task] = set()  # keeps the writes alive until they finish
+
+
+def _in_background(work) -> asyncio.Task:
+    task = asyncio.create_task(work)
+    _saving.add(task)
+    task.add_done_callback(_saving.discard)
+    return task
+
+
+async def _record_model_calls(user_id: int, calls: list[dict]) -> None:
+    """Count calls whose cost is on no saved answer: earlier steps, stopped or abandoned replies."""
+    async with AsyncSessionLocal() as db:
+        for call in calls:
+            await record_stateless_usage(
+                db, user_id, endpoint="/chat/stream", model=call["model"],
+                prompt_text=call["prompt"], response_text="".join(call["text"]), usage=call["usage"],
+            )
 
 @router.post("/chat/stream")
 async def chat_stream(
@@ -179,6 +199,7 @@ async def chat_stream(
     conv.updated_at = datetime.now(timezone.utc)
     await db.flush()
     conv_id_str = str(conv.id)
+    user_id     = current_user.id   # read now: the row can be gone once the reader leaves
     t_start     = metrics.record_request_start()
 
     async def event_generator():
@@ -190,6 +211,8 @@ async def chat_stream(
         pending_question = ""
         tools_in_turn  = []
         turn_recorded  = False
+        model_calls: list[dict] = []
+        cost_saved     = False   # the last call's cost is on the saved answer
         # Behind-the-scenes trace: seed with the context-build stages
         # (_build_stream_context), then append live status events from the
         # service layer. Persisted on the assistant message (done + abort).
@@ -244,6 +267,7 @@ async def chat_stream(
                 intent=ctx.get("intent", "question"),
                 query_emb=ctx.get("query_emb"),
                 embed_status=ctx.get("embed_status", "ok"),
+                model_calls=model_calls,
             ):
                 if event["type"] == "token":
                     accumulated.append(event["content"])
@@ -296,7 +320,7 @@ async def chat_stream(
                         )
                         db.add(asst_msg)
                         await db.commit()
-                        turn_recorded = True
+                        turn_recorded = cost_saved = True
                         record_tokens(model_used, pt, ct, cost)
 
                         # Drive-read turns: write a REFERENCE, not the body, to avoid
@@ -436,6 +460,11 @@ async def chat_stream(
             if status == "success" and model_used != "unknown":
                 MODEL_USAGE.labels(model=model_used).inc()
                 MODEL_LATENCY.labels(model=model_used).observe(latency_ms / 1000)
+
+            # Counts a half-written answer too. Own session and task: the request's may be gone.
+            uncounted = [c for c in (model_calls[:-1] if cost_saved else model_calls) if c["worked"]]
+            if uncounted:
+                await asyncio.shield(_in_background(_record_model_calls(user_id, uncounted)))
 
     return StreamingResponse(
         event_generator(),

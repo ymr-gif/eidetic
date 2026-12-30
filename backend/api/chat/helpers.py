@@ -58,7 +58,7 @@ async def _check_cost_cap(user: User, db: AsyncSession) -> None:
         if await pool_spend_usd(db) >= config.DEMO_GLOBAL_CAP_USD:
             raise HTTPException(
                 status_code=402,
-                detail="Demo usage pool exhausted — resets shortly.",
+                detail="The demo has used up its limit for now. Try again in a few hours.",
             )
     if user.cost_limit_usd is None:
         return
@@ -73,11 +73,12 @@ async def _check_cost_cap(user: User, db: AsyncSession) -> None:
     row   = await db.execute(q)
     total = float(row.scalar_one() or 0.0)
     if total >= user.cost_limit_usd:
-        window_label = f"{user.cost_window_days}d" if user.cost_window_days else "all-time"
-        raise HTTPException(
-            status_code=402,
-            detail=f"Cost cap reached (${total:.6f} / ${user.cost_limit_usd:.6f} {window_label}). Contact admin.",
-        )
+        days = user.cost_window_days
+        logger.info("[cost] cap reached user_id=%s spent=%.6f limit=%.6f days=%s", user.id, total, user.cost_limit_usd, days)
+        raise HTTPException(status_code=402, detail=(
+            "You've used today's limit. It resets within a day." if days == 1 else
+            f"You've used your limit for these {days} days. Older use stops counting day by day." if days else
+            "You've used up this account's limit. Ask the site's owner to raise it."))
 
 
 async def _resolve_conversation(

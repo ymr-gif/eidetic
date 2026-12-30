@@ -30,6 +30,18 @@ _MAX_IDENTICAL_CALLS = 3
 logger = logging.getLogger("service")
 
 
+def _text_of(messages: list[dict]) -> str:
+    """The words sent to the model, without pictures: only used to guess a token count."""
+    parts = []
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, list):
+            parts += [str(p["text"]) for p in content if isinstance(p, dict) and p.get("text")]
+        else:
+            parts.append(str(content or ""))
+    return "\n".join(parts)
+
+
 def _check_turn_budget(turn_start: float, token_chars: int) -> str | None:
     """Turn-level abort check — the wall-clock + token bounds that STREAM_READ_TIMEOUT
     (per-chunk, resets every token) cannot enforce. Reads config.* at call time (never
@@ -267,6 +279,7 @@ async def generate_stream(
     intent:           str               = "question",
     query_emb:        list | None       = None,
     embed_status:     str               = "ok",
+    model_calls:      list[dict] | None = None,
 ):
     use_cache = not _needs_memory_tool(message) and _is_cacheable(
         user_id=user_id, history=history, model_params=model_params, image_b64=image_b64,
@@ -561,10 +574,19 @@ async def generate_stream(
             nim_usage        = None
             _budget_reason   = None
 
+            # One entry per model call, filled as it writes, so the caller can count spend even
+            # if the answer never ends. Counted from the start (thinking precedes words) until
+            # the call fails.
+            _this_call = {"model": current_model, "prompt": _text_of(tool_messages), "text": [], "usage": None, "worked": True}
+            _silent = True
+            if model_calls is not None:
+                model_calls.append(_this_call)
+
             _t_call = time.monotonic()
             _gen = call_stream(current_model, tool_messages, request_id, _iter_params, None if _force_no_tools else tools)
             try:
                 async for chunk in _gen:
+                    _silent = False
                     if isinstance(chunk, dict) and chunk.get("__budget_exceeded__"):
                         # Per-connection cap tripped inside nim.py — the model is slow,
                         # not failed (no record_failure was called there either).
@@ -573,10 +595,11 @@ async def generate_stream(
                     elif isinstance(chunk, dict) and "__tool_calls__" in chunk:
                         tool_calls_done = chunk["__tool_calls__"]
                     elif isinstance(chunk, dict) and "__usage__" in chunk:
-                        nim_usage = chunk["__usage__"]
+                        nim_usage = _this_call["usage"] = chunk["__usage__"]
                     elif isinstance(chunk, str):
                         started = True
                         accumulated.append(chunk)
+                        _this_call["text"].append(chunk)
                         _turn_token_chars += len(chunk)
                         yield {"type": "token", "content": chunk}
 
@@ -588,6 +611,7 @@ async def generate_stream(
                             _budget_reason = _inline_reason
                             break
 
+                _this_call["worked"] = not _silent
                 if _budget_reason:
                     await _gen.aclose()
                     logger.warning("[service] stream_budget_exceeded reason=%s", _budget_reason)
@@ -611,6 +635,7 @@ async def generate_stream(
                     yield {"type": "preamble_discard"}
                     accumulated.clear()
             except Exception as e:
+                _this_call["worked"] = not _silent
                 logger.warning("[service] stream_failed model=%s started=%s err=%s", current_model, started, e)
                 if started:
                     yield {"type": "error", "message": "Stream interrupted"}

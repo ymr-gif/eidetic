@@ -28,6 +28,20 @@ Start with "You " or "Your " or "Pattern: ".
 If nothing meaningful, respond with exactly: NONE"""
 
 
+async def _count_spend(user_id: int, prompt: str, result: dict) -> None:
+    """Insights cost money too, also when the model found nothing to say."""
+    if not result.get("ok"):
+        return
+    from api.chat.usage_ledger import SCHEDULED_ENDPOINT, record_stateless_usage
+    from core.db import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        await record_stateless_usage(
+            db, user_id, endpoint=SCHEDULED_ENDPOINT, model=MODELS["llama"],
+            prompt_text=prompt, response_text=result.get("content") or "", usage=result.get("usage"),
+        )
+
+
 async def generate_user_insight(user_id: int, memory: str, recent_topics: str, *, behavior_profile: dict | None = None, hint: str | None = None) -> str | None:
     behavior_hint = ""
     if hint:
@@ -53,8 +67,9 @@ async def generate_user_insight(user_id: int, memory: str, recent_topics: str, *
             model=MODELS["llama"],
             messages=[{"role": "user", "content": prompt}],
             request_id=f"insight-{user_id}",
-            model_params=apply_request_extras(MODELS["llama"], {"max_tokens": 60, "temperature": 0.4}),
+            model_params=apply_request_extras(MODELS["llama"], {"max_tokens": 150, "temperature": 0.4}),
         )
+        await _count_spend(user_id, prompt, result)
         text = (result.get("content") or "").strip().strip('"')
         if text and text.upper() != "NONE" and len(text) > 10:
             return text

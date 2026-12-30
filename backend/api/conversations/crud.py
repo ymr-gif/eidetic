@@ -14,6 +14,7 @@ from core.db import get_db
 from models import Conversation, Message, User
 
 from api.chat.model_resolve import _resolve_model
+from api.chat.usage_ledger import LEDGER_TITLE, is_ledger, keep_spend_of
 from .lock import apply_locked_model
 
 logger = logging.getLogger("conversations")
@@ -222,6 +223,10 @@ async def delete_conversation(
     if not conv or conv.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Not found")
 
+    # What a chat cost still counts toward the account's limit after it is gone.
+    if is_ledger(conv):
+        raise HTTPException(status_code=409, detail="This is the usage record and can't be deleted")
+    await keep_spend_of(db, conv)
     await db.delete(conv)
     await db.commit()
     return {"ok": True}

@@ -1,21 +1,19 @@
 import uuid
 from datetime import datetime, timezone
 
-from croniter import croniter
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.chat.helpers import _check_cost_cap
 from auth.security import get_current_user
 from core.db import get_db
 from models import ScheduledPrompt, ScheduledPromptRun, User
+from rate_limiter import limit
+from services.cron_times import next_time, usable
 
 router = APIRouter(prefix="/scheduled-prompts", tags=["scheduled-prompts"])
-
-
-def _next_run(cron_expr: str) -> datetime:
-    return croniter(cron_expr, datetime.now(timezone.utc)).get_next(datetime)
 
 
 _SCHEDULE_ALIASES = {
@@ -64,7 +62,7 @@ class ScheduleCreate(BaseModel):
     @classmethod
     def validate_schedule(cls, v: str) -> str:
         resolved = _resolve_schedule(v)
-        if not croniter.is_valid(resolved):
+        if not usable(resolved):
             raise ValueError(f"Invalid schedule: {v!r} — not a valid cron or alias")
         return resolved
 
@@ -82,7 +80,7 @@ class SchedulePatch(BaseModel):
         if v is None:
             return v
         resolved = _resolve_schedule(v)
-        if not croniter.is_valid(resolved):
+        if not usable(resolved):
             raise ValueError(f"Invalid schedule: {v!r} — not a valid cron or alias")
         return resolved
 
@@ -99,7 +97,7 @@ async def create_schedule(
         prompt         = body.prompt,
         cron_expr      = body.schedule,
         model_override = body.model_override,
-        next_run_at    = _next_run(body.schedule),
+        next_run_at    = next_time(body.schedule),
     )
     db.add(s)
     await db.commit()
@@ -160,14 +158,14 @@ async def patch_schedule(
     if not s or s.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Not found")
 
-    updated = body.model_dump(exclude_unset=True)
+    updated = {k for k, v in body.model_dump(exclude_unset=True).items() if v is not None or k == "model_override"}
     if "name"           in updated: s.name           = body.name.strip()
     if "prompt"         in updated: s.prompt         = body.prompt
     if "model_override" in updated: s.model_override = body.model_override
     if "is_active"      in updated: s.is_active      = body.is_active
-    if "schedule" in updated:
-        s.cron_expr   = body.schedule
-        s.next_run_at = _next_run(body.schedule)
+    if "schedule"       in updated: s.cron_expr      = body.schedule
+    if "schedule" in updated or "is_active" in updated:
+        s.next_run_at = next_time(s.cron_expr)
 
     await db.commit()
     return _schedule_row(s)
@@ -222,6 +220,7 @@ async def trigger_run(
     schedule_id:  str,
     db:           AsyncSession = Depends(get_db),
     current_user: User         = Depends(get_current_user),
+    _:            None         = limit(5, 60, "schedule_run"),
 ):
     """Trigger an immediate manual run. Returns run id; execution is async."""
     import asyncio
@@ -235,6 +234,8 @@ async def trigger_run(
     s = await db.get(ScheduledPrompt, sid)
     if not s or s.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Not found")
+
+    await _check_cost_cap(current_user, db)
 
     run = ScheduledPromptRun(
         scheduled_prompt_id = sid,

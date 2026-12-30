@@ -18,10 +18,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from redis.exceptions import RedisError
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import config
+from cache.keys import user_prefix
 from core.redis_client import get_redis
 from models import Conversation, File, FileChunk, Message, User
 
@@ -31,6 +32,9 @@ DEMO_USERNAME_PREFIX = "demo_"
 
 _POOL_CACHE_KEY = "demo:pool:spend"
 _POOL_CACHE_TTL = 30  # seconds
+# Spend of accounts that were wiped, so it stays in the pool until it ages out.
+# Sorted set: member "<user id>:<usd>", score = time of that account's last answer.
+_POOL_WIPED_KEY = "demo:pool:wiped"
 
 
 def is_ephemeral_demo(username: str) -> bool:
@@ -67,6 +71,8 @@ async def pool_spend_usd(db: AsyncSession) -> float:
 
     if config.USE_REDIS:
         try:
+            wiped = await get_redis().zrangebyscore(_POOL_WIPED_KEY, cutoff.timestamp(), "+inf")
+            total += sum(float(member.rsplit(":", 1)[1]) for member in wiped)
             await get_redis().set(_POOL_CACHE_KEY, str(total), ex=_POOL_CACHE_TTL)
         except RedisError:
             pass
@@ -109,6 +115,61 @@ async def mint_ephemeral_demo(db: AsyncSession) -> User:
     return user
 
 
+async def _window_spend(db: AsyncSession, user_id: int) -> tuple[float, datetime | None]:
+    """What one account spent inside the pool window, and when it last did."""
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=config.DEMO_GLOBAL_WINDOW_HOURS)
+    q = (
+        select(func.coalesce(func.sum(Message.cost_usd), 0.0), func.max(Message.created_at))
+        .join(Conversation, Conversation.id == Message.conversation_id)
+        .where(
+            Conversation.user_id == user_id,
+            Message.role == "assistant",
+            Message.created_at >= cutoff,
+        )
+    )
+    spent, last_at = (await db.execute(q)).one()
+    return float(spent or 0.0), last_at
+
+
+async def _keep_spend_in_pool(user_id: int, spent: float, last_at: datetime | None) -> None:
+    if not config.USE_REDIS or not spent or last_at is None:
+        return
+    try:
+        redis = get_redis()
+        window = int(config.DEMO_GLOBAL_WINDOW_HOURS * 3600)
+        await redis.zadd(_POOL_WIPED_KEY, {f"{user_id}:{spent:.6f}": last_at.timestamp()})
+        await redis.zremrangebyscore(
+            _POOL_WIPED_KEY, "-inf", datetime.now(timezone.utc).timestamp() - window
+        )
+        await redis.expire(_POOL_WIPED_KEY, window)
+    except RedisError:
+        logger.warning("[demo] pool spend of a wiped account not kept user_id=%s", user_id)
+
+
+async def _forget_in_redis(user_id: int, username: str, conv_ids: list, file_ids: list) -> None:
+    """Remove what Redis still holds for one account. These keys also expire
+    by themselves; a wipe shouldn't have to wait for that."""
+    if not config.USE_REDIS:
+        return
+    keys = [f"pref_extract:running:{user_id}", f"compact:running:{user_id}"]
+    for conv_id in conv_ids:
+        keys += [f"{name}:{conv_id}" for name in
+                 ("drive_listing", "drive_latched", "calendar_latched", "gmail_latched")]
+    keys += [f"proc_progress:{file_id}" for file_id in file_ids]
+    try:
+        redis = get_redis()
+        for pattern in (
+            f"{user_prefix(user_id)}*",
+            f"notif:rl:{user_id}:*",
+            f"rate:*:user:{username}",
+        ):
+            async for key in redis.scan_iter(match=pattern, count=500):
+                keys.append(key)
+        await redis.delete(*keys)
+    except RedisError:
+        logger.warning("[demo] redis purge failed user_id=%s", user_id)
+
+
 async def _purge_demo_user(db: AsyncSession, user_id: int) -> None:
     """Delete one demo account and its non-cascading externals.
 
@@ -116,9 +177,16 @@ async def _purge_demo_user(db: AsyncSession, user_id: int) -> None:
     `files.user_id` (no ondelete action) — its child `file_chunks.file_id`
     also has none, so both must be deleted explicitly before the User row,
     same as the existing manual-delete path in `api/files/router.py`.
-    Neo4j graph entities and on-disk file blobs are external to Postgres
-    entirely and would leak silently if not cleaned here.
+    Neo4j entities, file blobs and Redis keys live outside Postgres, so they are cleaned
+    here too.
     """
+    user = await db.get(User, user_id)
+    username = user.username if user else ""
+    conv_ids = (
+        await db.execute(select(Conversation.id).where(Conversation.user_id == user_id))
+    ).scalars().all()
+    spent, last_at = await _window_spend(db, user_id)
+
     try:
         from core.neo4j_client import get_driver
         driver = get_driver()
@@ -143,10 +211,13 @@ async def _purge_demo_user(db: AsyncSession, user_id: int) -> None:
     if files:
         await db.execute(delete(File).where(File.user_id == user_id))
 
-    user = await db.get(User, user_id)
+    file_ids = [f.id for f in files]
     if user:
         await db.delete(user)
     await db.commit()
+
+    await _keep_spend_in_pool(user_id, spent, last_at)
+    await _forget_in_redis(user_id, username, conv_ids, file_ids)
 
 
 async def reap_idle_demos(db: AsyncSession) -> int:
@@ -155,7 +226,12 @@ async def reap_idle_demos(db: AsyncSession) -> int:
     Idle = no message in any of their conversations more recent than the
     cutoff, falling back to `User.created_at` for an account that never
     sent one. Returns the count purged.
+
+    A scheduled prompt's own runs don't count, or an account with one would
+    never be idle.
     """
+    from api.chat.usage_ledger import LEDGER_TITLE, SCHEDULED_ENDPOINT  # circular at import time
+
     cutoff = datetime.now(timezone.utc) - timedelta(hours=config.DEMO_IDLE_TTL_HOURS)
 
     last_activity = (
@@ -164,6 +240,10 @@ async def reap_idle_demos(db: AsyncSession) -> int:
             func.max(Message.created_at).label("last_msg_at"),
         )
         .join(Message, Message.conversation_id == Conversation.id)
+        .where(not_(and_(
+            Conversation.title == LEDGER_TITLE,
+            Message.content.startswith(f"[{SCHEDULED_ENDPOINT}]"),
+        )))
         .group_by(Conversation.user_id)
         .subquery()
     )
@@ -174,11 +254,21 @@ async def reap_idle_demos(db: AsyncSession) -> int:
     )
     rows = (await db.execute(q)).all()
 
-    reaped = 0
+    # Ids first: a rollback below expires the loaded rows.
+    idle = []
     for user, last_msg_at in rows:
         last_active = last_msg_at or user.created_at
         if last_active is not None and last_active < cutoff:
-            await _purge_demo_user(db, user.id)
+            idle.append(user.id)
+
+    reaped = 0
+    for user_id in idle:
+        try:
+            await _purge_demo_user(db, user_id)
             reaped += 1
+        except Exception:
+            # One account that can't be wiped must not keep the others alive.
+            logger.exception("[demo] wipe failed user_id=%s", user_id)
+            await db.rollback()
 
     return reaped

@@ -23,6 +23,7 @@ from core.neo4j_client import close_neo4j, init_neo4j
 from llm.nim import call as nim_call
 from llm.model_extras import apply_request_extras
 from models import File as FileModel, ScheduledPrompt, ScheduledPromptRun, User, UserGoal, UserInsight, UserMemory, UserMemoryVersion
+from services.cron_times import CronTimes, next_time
 from services.processor import process_file_async
 from storage.storage_manager import StorageManager
 
@@ -30,6 +31,13 @@ setup_logging()
 logger = logging.getLogger("scheduler")
 
 _storage = StorageManager()
+
+
+def _next_or_none(cron: str) -> datetime | None:
+    try:
+        return next_time(cron)
+    except Exception:  # an old row that never comes round must not keep its run open
+        return None
 
 
 async def execute_scheduled_prompt(
@@ -82,7 +90,7 @@ async def execute_scheduled_prompt(
             run.completed_at   = datetime.now(timezone.utc)
             run.output_file_id = file_record.id
             s.last_run_at      = run.completed_at
-            s.next_run_at      = croniter(s.cron_expr, run.completed_at).get_next(datetime)
+            s.next_run_at      = _next_or_none(s.cron_expr)
             await db.commit()
             logger.info("[scheduler] run=%s schedule=%s status=success file=%s", run_id, schedule_id, file_record.id)
 
@@ -102,6 +110,7 @@ async def execute_scheduled_prompt(
             run.status       = "error"
             run.error        = str(e)[:2000]
             run.completed_at = datetime.now(timezone.utc)
+            s.next_run_at    = _next_or_none(s.cron_expr)
             await db.commit()
 
 
@@ -132,23 +141,23 @@ async def sync_schedules(scheduler: AsyncIOScheduler) -> None:
         schedules = result.scalars().all()
 
     active_ids = {str(s.id) for s in schedules}
-    existing   = {job.id for job in scheduler.get_jobs()}
+    existing   = {job.id: job for job in scheduler.get_jobs()}
 
     # Remove stale jobs — but never the internal __*__ jobs (sync/compact/
     # backup). They are not ScheduledPrompt rows, so they are
     # not in active_ids; without this guard sync would delete itself + the rest.
-    for job_id in existing - active_ids:
+    for job_id in existing.keys() - active_ids:
         if job_id.startswith("__") and job_id.endswith("__"):
             continue
         scheduler.remove_job(job_id)
         logger.info("[scheduler] removed job %s", job_id)
 
-    # Add new jobs
+    # Add new jobs, and set the new time of changed ones
     for s in schedules:
         sid = str(s.id)
-        if sid not in existing:
+        if sid not in existing or existing[sid].trigger.cron != s.cron_expr:
             try:
-                trigger = CronTrigger.from_crontab(s.cron_expr, timezone="UTC")
+                trigger = CronTimes(s.cron_expr)
                 scheduler.add_job(
                     _fire,
                     trigger = trigger,
@@ -159,6 +168,8 @@ async def sync_schedules(scheduler: AsyncIOScheduler) -> None:
                 logger.info("[scheduler] scheduled job %s cron=%s", sid, s.cron_expr)
             except Exception as e:
                 logger.warning("[scheduler] invalid cron for %s: %s", sid, e)
+                if sid in existing:
+                    scheduler.remove_job(sid)
 
     logger.info("[scheduler] synced — active=%d scheduled=%d", len(schedules), len(scheduler.get_jobs()))
 
@@ -363,7 +374,7 @@ async def main() -> None:
     # Daily memory compaction at 3 AM UTC
     scheduler.add_job(
         run_memory_compaction,
-        CronTrigger.from_crontab("0 3 * * *", timezone="UTC"),
+        CronTimes("0 3 * * *"),
         id = "__compact_memory__",
     )
 
@@ -371,7 +382,7 @@ async def main() -> None:
     try:
         scheduler.add_job(
             run_backup,
-            CronTrigger.from_crontab(BACKUP_SCHEDULE, timezone="UTC"),
+            CronTimes(BACKUP_SCHEDULE),
             id = "__backup__",
         )
         logger.info("[scheduler] backup scheduled cron=%s", BACKUP_SCHEDULE)
@@ -392,7 +403,7 @@ async def main() -> None:
     # External integrations sync every 6 hours
     scheduler.add_job(
         run_integration_sync,
-        CronTrigger.from_crontab("0 */6 * * *", timezone="UTC"),
+        CronTimes("0 */6 * * *"),
         id = "__integration_sync__",
     )
     logger.info("[scheduler] integration sync scheduled every 6h")
@@ -421,7 +432,7 @@ async def main() -> None:
         try:
             scheduler.add_job(
                 run_digest,
-                CronTrigger.from_crontab(DIGEST_SCHEDULE, timezone="UTC"),
+                CronTimes(DIGEST_SCHEDULE),
                 id = "__digest__",
             )
             logger.info("[scheduler] digest scheduled cron=%s", DIGEST_SCHEDULE)

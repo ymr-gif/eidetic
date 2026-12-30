@@ -12,6 +12,7 @@ untouched.
 import os
 import sys
 from datetime import datetime, timedelta, timezone
+from fnmatch import fnmatchcase
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -225,6 +226,96 @@ async def test_reap_idle_demos_no_purge_when_nothing_idle():
     purge.assert_not_awaited()
 
 
+async def test_one_failed_wipe_does_not_stop_the_others():
+    old = datetime.now(timezone.utc) - timedelta(hours=5)
+    rows = [(User(id=i, username=f"demo_{i}", hashed_password="x", created_at=old), None)
+            for i in (1, 2, 3)]
+    db = AsyncMock()
+    db.execute = AsyncMock(return_value=_plain_all_result(rows))
+
+    async def purge(_db, user_id):
+        if user_id == 1:
+            raise RuntimeError("database hiccup")
+
+    with patch.object(demo_svc, "_purge_demo_user", AsyncMock(side_effect=purge)) as p:
+        assert await demo_svc.reap_idle_demos(db) == 2
+    assert [c.args[1] for c in p.await_args_list] == [1, 2, 3]
+    db.rollback.assert_awaited_once()
+
+
+# ── what a wipe leaves behind ────────────────────────────────────────────────
+
+class _FakeRedis:
+    """Only what the wipe and the pool use."""
+
+    def __init__(self, *keys):
+        self.keys, self.zset = set(keys), {}
+
+    async def scan_iter(self, match, count=None):
+        for key in [k for k in self.keys if fnmatchcase(k, match)]:
+            yield key
+
+    async def delete(self, *keys):
+        self.keys -= set(keys)
+
+    async def zadd(self, _key, members):
+        self.zset.update(members)
+
+    async def zremrangebyscore(self, _key, _low, high):
+        self.zset = {m: t for m, t in self.zset.items() if t > high}
+
+    async def zrangebyscore(self, _key, low, _high):
+        return [m for m, t in self.zset.items() if t >= low]
+
+    async def expire(self, *_):
+        pass
+
+    async def get(self, _key):
+        return None
+
+    async def set(self, *_, **__):
+        pass
+
+
+def _wipe_db(user, spent, last_at):
+    """Answers the wipe's queries in order: chats, spend, files."""
+    chats, spend, files = MagicMock(), MagicMock(), MagicMock()
+    chats.scalars.return_value.all.return_value = ["chat-1"]
+    spend.one.return_value = (spent, last_at)
+    files.scalars.return_value.all.return_value = []
+    db = AsyncMock()
+    db.get = AsyncMock(return_value=user)
+    db.execute = AsyncMock(side_effect=[chats, spend, files])
+    return db
+
+
+async def test_wipe_removes_redis_keys_of_that_account_only():
+    config.USE_REDIS = True
+    redis = _FakeRedis(
+        "answer:v4:u7:abc", "drive_latched:chat-1", "gmail_latched:chat-1",
+        "notif:rl:7:digest", "rate:chat:user:demo_seven", "compact:running:7",
+        "answer:v4:u77:abc", "drive_latched:chat-2", "notif:rl:77:digest",
+    )
+    user = User(id=7, username="demo_seven", hashed_password="x")
+    with patch.object(demo_svc, "get_redis", return_value=redis), \
+         patch("core.neo4j_client.get_driver", return_value=None):
+        await demo_svc._purge_demo_user(_wipe_db(user, 0.0, None), 7)
+    assert redis.keys == {"answer:v4:u77:abc", "drive_latched:chat-2", "notif:rl:77:digest"}
+
+
+async def test_spend_of_a_wiped_account_stays_in_the_pool_until_it_ages_out():
+    config.USE_REDIS = True
+    redis, now = _FakeRedis(), datetime.now(timezone.utc)
+    with patch.object(demo_svc, "get_redis", return_value=redis), \
+         patch("core.neo4j_client.get_driver", return_value=None):
+        for uid, spent, hours in ((7, 0.75, 3), (8, 0.5, 30)):
+            user = User(id=uid, username=f"demo_{uid}", hashed_password="x")
+            await demo_svc._purge_demo_user(_wipe_db(user, spent, now - timedelta(hours=hours)), uid)
+        db = AsyncMock()
+        db.execute = AsyncMock(return_value=_scalar_result(1.0))
+        assert await demo_svc.pool_spend_usd(db) == pytest.approx(1.75)
+
+
 # ── login() wiring ───────────────────────────────────────────────────────────
 
 async def test_login_flag_off_returns_seed_unchanged():
@@ -399,4 +490,19 @@ async def test_check_cost_cap_per_account_cap_still_enforced_for_ephemeral():
             await helpers._check_cost_cap(user, db)
 
     assert exc.value.status_code == 402
-    assert "Cost cap reached" in exc.value.detail
+    assert exc.value.detail == "You've used up this account's limit. Ask the site's owner to raise it."
+
+
+async def test_limit_messages_are_plain():
+    config.DEMO_EPHEMERAL_ENABLED = False
+    seen = {}
+    for days in (1, 7, None):
+        user = User(id=5, username="someone", hashed_password="x", cost_limit_usd=1.0, cost_window_days=days)
+        db = AsyncMock()
+        db.execute = AsyncMock(return_value=_scalar_result(1.5))
+        with pytest.raises(HTTPException) as exc:
+            await helpers._check_cost_cap(user, db)
+        seen[days] = exc.value.detail
+    assert seen[1] == "You've used today's limit. It resets within a day."
+    assert "7 days" in seen[7]
+    assert not any("$" in text or "cap" in text.lower() for text in seen.values())

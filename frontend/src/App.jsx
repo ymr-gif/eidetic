@@ -63,7 +63,7 @@ export default function App() {
   const [mode, setMode] = useState('login') // or 'register'
   const [busy, setBusy] = useState(false)
 
-  if (window.location.pathname !== '/') {
+  if (!['/', '/demo', '/demo/'].includes(window.location.pathname)) {
     return <NotFound />
   }
 

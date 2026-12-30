@@ -6,15 +6,15 @@ import { MODEL_LABELS, ROLE_SUBLABELS, COMPARE_MODELS } from '../../../lib/chatC
 import ProvenanceTrace from '../ProvenanceTrace'
 
 const confirmBtn = (color) => ({
-  padding:'0.35rem 0.9rem', background:color, color:VOID, border:'none', borderRadius:'3px',
-  cursor:'pointer', fontFamily:MONO, fontSize:'9px', letterSpacing:'0.08em', textTransform:'uppercase', fontWeight:700,
+  padding:'0.35rem 0.9rem', background:color, color:VOID, border:'none', borderRadius:'var(--r)',
+  cursor:'pointer', fontFamily:MONO, fontSize:'14px', fontWeight:700,
 })
 const dismissBtn = {
-  padding:'0.35rem 0.7rem', background:'none', color:'#8ba3bd', border:'1px solid #2a4160', borderRadius:'3px',
-  cursor:'pointer', fontFamily:MONO, fontSize:'9px', letterSpacing:'0.08em', textTransform:'uppercase',
+  padding:'0.35rem 0.7rem', background:'none', color:'var(--quiet)', border:'1px solid var(--field)', borderRadius:'var(--r)',
+  cursor:'pointer', fontFamily:MONO, fontSize:'14px',
 }
 const cardLabel = (color) => ({
-  fontFamily:MONO, fontSize:'8.5px', color, marginBottom:'0.25rem', letterSpacing:'0.1em', textTransform:'uppercase',
+  fontFamily:MONO, fontSize:'14px', color, marginBottom:'0.25rem',
 })
 
 export default function MessageList({
@@ -43,7 +43,7 @@ export default function MessageList({
         if (m.role === 'compare') {
           return (
             <Fragment key={m.id}>
-              {isFirstAi && <div style={{ fontSize:'12px', color:FG4, marginBottom:'0.4rem' }}>✦ {lastSession}</div>}
+              {isFirstAi && <div style={{ fontSize:'14px', color:FG4, marginBottom:'0.4rem' }}>✦ {lastSession}</div>}
               <div style={s.compareRow}>
                 {(m.compareOrder && m.compareOrder.length ? m.compareOrder : COMPARE_MODELS).map(model => {
                   const resp = m.responses[model] || { text: '', streaming: false }
@@ -65,7 +65,7 @@ export default function MessageList({
         }
         return (
           <Fragment key={m.id}>
-            {isFirstAi && <div style={{ fontSize:'12px', color:FG4, marginBottom:'0.4rem' }}>✦ {lastSession}</div>}
+            {isFirstAi && <div style={{ fontSize:'14px', color:FG4, marginBottom:'0.4rem' }}>✦ {lastSession}</div>}
             <div style={{ ...s.bubble, ...(m.role === 'user' ? s.userBubble : m.role === 'err' ? s.errBubble : s.aiBubble) }}>
             {m.toolCalls && m.toolCalls.map((tc, i) => (
               <div key={i}>
@@ -90,7 +90,7 @@ export default function MessageList({
                 </div>
               </div>
             )}
-            {m.note && <div role="status" style={{ fontSize:'12.5px', color:AMBER, marginTop:'0.35rem' }}>{m.note}</div>}
+            {m.note && <div role="status" style={{ fontSize:'14px', color:AMBER, marginTop:'0.35rem' }}>{m.note}</div>}
             {m.model && !m.streaming && <span style={s.tag}>{[modelLabel(m.model), subLabel(m.model)].filter(Boolean).join(' · ')}</span>}
             {m.totalTokens && !m.streaming && <span style={s.tokMeta}>{m.totalTokens.toLocaleString()} tok · ${(m.costUsd || 0).toFixed(5)}
               {m.queryType && m.role === 'ai' ? ` · ${m.queryType}` : ''}
@@ -118,11 +118,11 @@ export default function MessageList({
                   </div>
                   {m.traceExpanded && hasTrace && (
                     <div style={{ marginTop:'0.4rem', borderLeft:`2px solid ${LINE}`, paddingLeft:'0.6rem' }}>
-                      <div style={{ fontSize:'9px', fontFamily:MONO, color:FG5, letterSpacing:'0.06em', textTransform:'uppercase', marginBottom:'0.25rem' }}>Reasoning steps</div>
+                      <div style={{ fontSize:'14px', fontFamily:MONO, color:FG5, marginBottom:'0.25rem' }}>Reasoning steps</div>
                       {(() => {
                         const stagePrefix = (st) => st === 'tool' ? '→ ' : st === 'tool_result' ? '← ' : ''
                         return m.activity.map((a, i) => (
-                          <div key={i} style={{ fontSize:'11.5px', fontFamily:MONO, color: a.level === 'error' ? ALERT : a.level === 'warn' ? AMBER : FG4, lineHeight:1.5, ...((a.stage === 'tool' || a.stage === 'tool_result') ? { paddingLeft:'12px' } : {}) }}>
+                          <div key={i} style={{ fontSize:'14px', fontFamily:MONO, color: a.level === 'error' ? ALERT : a.level === 'warn' ? AMBER : FG4, lineHeight:1.5, ...((a.stage === 'tool' || a.stage === 'tool_result') ? { paddingLeft:'12px' } : {}) }}>
                             <span>{stagePrefix(a.stage)}{a.detail}</span>{typeof a.ms === 'number' ? <span style={{ color:FG5 }}> · {a.ms}ms</span> : null}
                           </div>
                         ))
@@ -141,11 +141,11 @@ export default function MessageList({
       })}
       <div ref={bottomRef} />
       {pendingWriteFact && (
-        <div style={{ display:'flex', gap:'0.6rem', alignItems:'flex-start', background:'rgba(85,214,124,0.08)', border:`1px solid rgba(85,214,124,0.40)`, borderRadius:'4px', padding:'0.65rem 0.85rem', margin:'0 1.1rem 0.5rem' }}>
+        <div style={{ display:'flex', gap:'0.6rem', alignItems:'flex-start', background:'color-mix(in srgb, var(--quiet) 8%, transparent)', border:`1px solid color-mix(in srgb, var(--quiet) 40%, transparent)`, borderRadius:'var(--r)', padding:'0.65rem 0.85rem', margin:'0 1.1rem 0.5rem' }}>
           <span style={{ fontSize:'0.95rem', flexShrink:0, marginTop:'1px', color:NOMINAL }}>✓</span>
           <div style={{ flex:1 }}>
             <div style={cardLabel(NOMINAL)}>MEMORY SUGGESTION</div>
-            <div style={{ fontSize:'13.5px', color:'#8ba3bd', lineHeight:1.4 }}>{pendingWriteFact}</div>
+            <div style={{ fontSize:'14px', color:'var(--quiet)', lineHeight:1.4 }}>{pendingWriteFact}</div>
             <div style={{ display:'flex', gap:'0.5rem', marginTop:'0.5rem' }}>
               <button onClick={() => onAcceptWrite(pendingWriteFact)} style={confirmBtn(NOMINAL)}>Accept</button>
               <button onClick={onDismissWrite} style={dismissBtn}>Dismiss</button>
@@ -154,11 +154,11 @@ export default function MessageList({
         </div>
       )}
       {pendingCalendarWrite && (
-        <div style={{ display:'flex', gap:'0.6rem', alignItems:'flex-start', background:'rgba(79,156,240,0.08)', border:'1px solid rgba(79,156,240,0.40)', borderRadius:'4px', padding:'0.65rem 0.85rem', margin:'0 1.1rem 0.5rem' }}>
+        <div style={{ display:'flex', gap:'0.6rem', alignItems:'flex-start', background:'color-mix(in srgb, var(--quiet) 8%, transparent)', border:'1px solid color-mix(in srgb, var(--quiet) 40%, transparent)', borderRadius:'var(--r)', padding:'0.65rem 0.85rem', margin:'0 1.1rem 0.5rem' }}>
           <span style={{ fontSize:'0.95rem', flexShrink:0, marginTop:'1px', color:INFOBLUE }}>📅</span>
           <div style={{ flex:1 }}>
             <div style={cardLabel(INFOBLUE)}>CALENDAR SUGGESTION</div>
-            <div style={{ fontSize:'13.5px', color:'#8ba3bd', lineHeight:1.4 }}>{pendingCalendarWrite.summary}</div>
+            <div style={{ fontSize:'14px', color:'var(--quiet)', lineHeight:1.4 }}>{pendingCalendarWrite.summary}</div>
             <div style={{ display:'flex', gap:'0.5rem', marginTop:'0.5rem' }}>
               <button onClick={() => onAcceptCalendarWrite(pendingCalendarWrite)} style={confirmBtn(INFOBLUE)}>Accept</button>
               <button onClick={onDismissCalendarWrite} style={dismissBtn}>Dismiss</button>
@@ -167,7 +167,7 @@ export default function MessageList({
         </div>
       )}
       {toastMsg && (
-        <div style={{ fontSize:'11px', color:INFOBLUE, textAlign:'center', margin:'0.25rem 1.1rem', fontFamily:MONO, letterSpacing:'0.04em' }}>
+        <div style={{ fontSize:'14px', color:INFOBLUE, textAlign:'center', margin:'0.25rem 1.1rem', fontFamily:MONO }}>
           {toastMsg}
         </div>
       )}

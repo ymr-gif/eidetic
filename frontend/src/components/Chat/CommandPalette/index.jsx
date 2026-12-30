@@ -130,7 +130,7 @@ export default function CommandPalette({ open, onClose, openDock, onLogout, onTo
               {row.kind === 'action' && rows[i - 1]?.kind !== 'action' && null}
               <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {row.title}
-                {row.snippet && <span style={{ color: FG4, marginLeft: '0.5rem', fontSize: '12px' }}>{row.snippet.slice(0, 60)}</span>}
+                {row.snippet && <span style={{ color: FG4, marginLeft: '0.5rem', fontSize:'14px' }}>{row.snippet.slice(0, 60)}</span>}
               </span>
               {row.kind === 'result' && typeof row.score === 'number' && <span style={s.paletteScore}>{row.score.toFixed(2)}</span>}
               <span style={{ ...s.paletteSrc, color: SRC_COLORS[row.source] || FG3 }}>

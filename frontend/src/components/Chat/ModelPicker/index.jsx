@@ -5,10 +5,10 @@ import { toModelCards, matchesModel, checkLine } from '../../../lib/modelList.js
 // Plain layout for now, design not done.
 // A plain scrolling grid of every model. Press one that is online to chat with it.
 const grid = { display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(min(200px, 100%), 1fr))', gap:'6px' }
-const card = { textAlign:'left', padding:'0.55rem 0.7rem', border:`1px solid ${LINE}`, borderRadius:'3px', background:PANEL, color:FG3, cursor:'pointer', font:'inherit', display:'block', width:'100%', minWidth:0 }
+const card = { textAlign:'left', padding:'0.55rem 0.7rem', border:`1px solid ${LINE}`, borderRadius:'var(--r)', background:PANEL, color:FG3, cursor:'pointer', font:'inherit', display:'block', width:'100%', minWidth:0 }
 const cardOn = { border:`1px solid ${AMBER}` }
 const cardOff = { cursor:'not-allowed', border:`1px dashed ${LINE2}` }
-const line = { display:'block', fontSize:'12px', color:FG4, marginTop:'0.25rem' }
+const line = { display:'block', fontSize:'14px', color:FG4, marginTop:'0.25rem' }
 
 function ModelCard({ m, picked, onPick }) {
   const why = m.online ? '' : 'It did not answer the last check.'

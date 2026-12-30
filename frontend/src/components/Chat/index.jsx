@@ -312,7 +312,7 @@ export default function Chat({ token, onLogout, onSignedOut }) {
         </div>
 
         {settings.settingsOpen && (
-          <div style={{ position:'absolute', inset:0, background:'rgba(4,8,14,0.6)', zIndex:LAYERS.settingsModal - 1 }}
+          <div style={{ position:'absolute', inset:0, background:'var(--veil)', zIndex:LAYERS.settingsModal - 1 }}
             onClick={() => settings.setSettingsOpen(false)} />
         )}
 

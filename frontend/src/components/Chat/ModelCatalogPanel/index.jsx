@@ -38,7 +38,7 @@ export default function ModelCatalogPanel() {
       </div>
       <div style={s.modelsBody}>
         <RolesStrip token={p.token} enabledKey={rows.filter(r => r.enabled).map(r => r.id).join()} />
-        {error && <div style={{ fontSize:'13px', color:ALERT, marginBottom:'0.5rem' }}>{error}</div>}
+        {error && <div style={{ fontSize:'14px', color:ALERT, marginBottom:'0.5rem' }}>{error}</div>}
         {loading && rows.length === 0 && <p style={s.emptyMem}>Loading…</p>}
         {!loading && rows.length === 0 && <p style={s.emptyMem}>No models match.</p>}
         {sortedRows.map(row => (

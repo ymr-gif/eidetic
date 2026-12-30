@@ -1,0 +1,5 @@
+#root{flex:1;min-height:0;display:flex;flex-direction:column}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:var(--rule);border-radius:4px}
+::selection{background:color-mix(in srgb,var(--mark) 35%,transparent)}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:0}}

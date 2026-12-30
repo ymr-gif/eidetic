@@ -26,7 +26,7 @@ export default function FilesPanel() {
 
       <div style={s.fileUploadRow}>
         <button onClick={() => fileInputRef.current?.click()} disabled={fileUploading}
-          style={{ ...s.ingestBtn, background:'rgba(79,156,240,0.08)', color:'#4f9cf0', borderColor:'rgba(79,156,240,0.40)' }}>
+          style={{ ...s.ingestBtn, background:'color-mix(in srgb, var(--quiet) 8%, transparent)', color:'var(--quiet)', borderColor:'color-mix(in srgb, var(--quiet) 40%, transparent)' }}>
           {fileUploading ? 'Uploading…' : '⬆ Upload'}
         </button>
         <input ref={fileInputRef} type="file" style={{ display:'none' }} onChange={uploadFile} />
@@ -67,7 +67,7 @@ export default function FilesPanel() {
         )}
         {filesTab === 'library' && (
           libFiles.length === 0
-            ? <p style={s.emptyMem}>No files yet.<br /><span style={{ fontSize:'0.75rem' }}>Upload files or ingest a URL above.</span></p>
+            ? <p style={s.emptyMem}>No files yet.<br /><span style={{ fontSize:'14px' }}>Upload files or ingest a URL above.</span></p>
             : libFiles.map(f => {
                 const sc = statusColor(f.status)
                 const isAttached = attachedIds.has(f.id)
@@ -108,7 +108,7 @@ export default function FilesPanel() {
           !activeConvId
             ? <p style={s.emptyMem}>Open a conversation to attach files.</p>
             : attachedFiles.length === 0
-              ? <p style={s.emptyMem}>No files attached.<br /><span style={{ fontSize:'0.75rem' }}>Switch to Library tab to attach files.</span></p>
+              ? <p style={s.emptyMem}>No files attached.<br /><span style={{ fontSize:'14px' }}>Switch to Library tab to attach files.</span></p>
               : attachedFiles.map(f => {
                   const sc = statusColor(f.status)
                   const isImage = f.media_type === 'image'

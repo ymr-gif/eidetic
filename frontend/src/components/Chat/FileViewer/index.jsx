@@ -27,7 +27,7 @@ export default function FileViewer() {
         <div style={s.viewerHeader}>
           <span style={s.viewerTitle}>{fileViewer.filename}</span>
           <div style={s.viewerHdrRight}>
-            <button onClick={() => downloadFile(fileViewer.id, fileViewer.filename)} style={{ ...s.attachBtn, fontSize:'0.75rem' }} title="Download">⬇ Download</button>
+            <button onClick={() => downloadFile(fileViewer.id, fileViewer.filename)} style={{ ...s.attachBtn, fontSize:'14px' }} title="Download">⬇ Download</button>
             <button style={s.viewerClose} onClick={() => setFileViewer(null)}>✕</button>
           </div>
         </div>

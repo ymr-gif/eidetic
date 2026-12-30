@@ -1,0 +1,21 @@
+@media (max-width:860px){
+ .side{display:none;position:absolute;inset:0;width:auto;z-index:15}
+ #app.side-open .side{display:flex}
+ #menuBtn{display:inline-flex}
+ .side .back{display:inline-flex}
+}
+@media (max-width:640px){
+ .mem{inset:0;width:auto;border:0;border-radius:0;box-shadow:none}
+ .veil{padding:0}
+ .dlg,.dlg.wide,.dlg.mid{height:100%;max-height:none;max-width:none;border-radius:0;border:0}
+ .pop.sheet{position:fixed;left:8px!important;right:8px;top:auto!important;bottom:8px;width:auto;max-width:none;max-height:70vh}
+ .set{flex-direction:column}
+ .set nav{width:auto;flex-direction:row;flex-wrap:wrap;flex:none;padding:0 12px 10px;gap:2px}
+ .set nav .sm{width:100%;padding:4px 10px 0!important}
+ .set nav button{white-space:nowrap;font-size:14px;padding:4px 9px}
+ #scroll,#head,#foot{padding-left:12px;padding-right:12px}
+ #head{gap:2px}
+ #modelBtn{max-width:120px;padding-left:4px;padding-right:4px}
+ .kbd{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

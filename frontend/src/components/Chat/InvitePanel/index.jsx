@@ -16,7 +16,7 @@ export default function InvitePanel() {
       </div>
       <div style={s.inviteBody}>
         <input value={inviteEmail} onChange={e => setInviteEmail(e.target.value)} type="email" placeholder="Email (optional)"
-          style={{ ...s.sideSearchInput, width:'100%', padding:'0.4rem 0.6rem', fontSize:'0.82rem', boxSizing:'border-box', marginBottom:'0.5rem' }} />
+          style={{ ...s.sideSearchInput, width:'100%', padding:'0.4rem 0.6rem', fontSize:'14px', boxSizing:'border-box', marginBottom:'0.5rem' }} />
         <button onClick={generateInvite} disabled={tokenGenerating}
           style={{ ...s.saveBtn, width:'100%', marginBottom:'1rem' }}>
           {tokenGenerating ? 'Generating…' : '+ Generate Invite Token'}
@@ -28,7 +28,7 @@ export default function InvitePanel() {
             <div style={s.tokenText} onClick={() => { navigator.clipboard.writeText(newToken).catch(() => {}); }}>
               {newToken}
             </div>
-            <div style={{ fontSize:'13px', color:FG4, marginTop:'0.3rem' }}>Valid 7 days · one-time use</div>
+            <div style={{ fontSize:'14px', color:FG4, marginTop:'0.3rem' }}>Valid 7 days · one-time use</div>
           </div>
         )}
         {inviteLoading && <p style={s.emptyMem}>Loading…</p>}
@@ -37,24 +37,24 @@ export default function InvitePanel() {
           <div key={inv.id} style={s.inviteRow}>
             <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
               <span style={{ fontFamily:TERM, color:CYN, fontSize:'15px' }}>{inv.token_prefix}</span>
-              <span style={{ ...s.statusBadge, ...(inv.used ? { background:'rgba(85,214,124,0.15)', color:GRN } : { background:'rgba(77,100,126,0.15)', color:FG4 }) }}>
+              <span style={{ ...s.statusBadge, ...(inv.used ? { background:'color-mix(in srgb, var(--quiet) 15%, transparent)', color:GRN } : { background:'color-mix(in srgb, var(--quiet) 15%, transparent)', color:FG4 }) }}>
                 {inv.used ? 'used' : 'pending'}
               </span>
             </div>
             {inv.email && <div style={{ color:FG4, fontSize:'14px', marginTop:'2px' }}>{inv.email}</div>}
-            <div style={{ color:FG5, fontSize:'13px', marginTop:'2px' }}>
+            <div style={{ color:FG5, fontSize:'14px', marginTop:'2px' }}>
               {fmtDate(inv.created_at)}{inv.expires_at ? ` · expires ${fmtDate(inv.expires_at)}` : ''}
             </div>
           </div>
         ))}
         <div style={{ borderTop:`1px solid ${LINE}`, marginTop:'1rem', paddingTop:'1rem' }}>
-          <div style={{ fontSize:'16px', color:FG3, marginBottom:'0.5rem', fontFamily:DISP, letterSpacing:'0.08em', textTransform:'uppercase' }}>⚙ Embeddings</div>
+          <div style={{ fontSize:'16px', color:FG3, marginBottom:'0.5rem', fontFamily:DISP }}>⚙ Embeddings</div>
           <button onClick={triggerReEmbed} disabled={reEmbedding}
-            style={{ ...s.actionBtn, width:'100%', background: reEmbedding ? `rgba(79,156,240,0.08)` : undefined }}>
+            style={{ ...s.actionBtn, width:'100%', background: reEmbedding ? `color-mix(in srgb, var(--quiet) 8%, transparent)` : undefined }}>
             {reEmbedding ? 'Queuing…' : '↺ Re-embed All'}
           </button>
           {reEmbedMsg && <div style={{ fontSize:'14px', color: reEmbedOk ? GRN : RED, marginTop:'0.4rem' }}>{reEmbedMsg}</div>}
-          <div style={{ fontSize:'13px', color:FG5, marginTop:'0.3rem' }}>Re-embeds all file chunks and messages. Use after changing MODEL_EMBEDDING.</div>
+          <div style={{ fontSize:'14px', color:FG5, marginTop:'0.3rem' }}>Re-embeds all file chunks and messages. Use after changing MODEL_EMBEDDING.</div>
         </div>
       </div>
     </div>

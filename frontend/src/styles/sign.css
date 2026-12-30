@@ -1,0 +1,13 @@
+#sign{flex:1;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:7vh 18px 70px}
+#sign form{width:100%;max-width:360px}
+#sign .name{font-size:28px}
+.off{max-width:520px;width:100%}
+.off h1{margin:30px 0 12px}
+.path{list-style:none;display:flex;margin:28px 0;padding:0}
+.path li{flex:1;position:relative;padding-top:24px;font-size:14px}
+.path li span{display:block;color:var(--small)}
+.path li::before{content:"";position:absolute;top:6px;left:0;right:0;border-top:2px solid var(--field)}
+.path li::after{content:"";position:absolute;top:0;left:0;width:14px;height:14px;border-radius:50%;background:var(--btn)}
+.path li:nth-child(2)::before{border-top:2px dashed var(--bad)}
+.path li:last-child::before{display:none}
+.path li:last-child::after{background:var(--bg);border:3px solid var(--bad)}

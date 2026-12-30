@@ -59,7 +59,7 @@ export default function MemoryPanel() {
         {memTab === 'view' && (
           <>
             {memLoading && !memData && <p style={s.emptyMem}>Loading…</p>}
-            {!memLoading && !hasMemory && <p style={s.emptyMem}>No memory yet.<br /><span style={{ fontSize:'0.75rem' }}>Updates after a few exchanges.</span></p>}
+            {!memLoading && !hasMemory && <p style={s.emptyMem}>No memory yet.<br /><span style={{ fontSize:'14px' }}>Updates after a few exchanges.</span></p>}
             {hasMemory && sections.length === 0 && (memData?.facts?.length > 0 || memData?.content?.trim()) && (
               <div style={{ display:'flex', flexDirection:'column', gap:'0.4rem', marginTop:'0.5rem' }}>
                 {(memData.facts?.length > 0
@@ -81,12 +81,12 @@ export default function MemoryPanel() {
                             <div style={{ width:'48px', height:'4px', background:LINE, overflow:'hidden' }}>
                               <div style={{ height:'100%', width:`${sal}%`, background: salColor }} />
                             </div>
-                            <span style={{ fontSize:'0.65rem', color: salColor, minWidth:'26px' }}>{sal}%</span>
+                            <span style={{ fontSize:'14px', color: salColor, minWidth:'26px' }}>{sal}%</span>
                           </div>
                         )}
                       </div>
                       {'last_used_at' in f && (
-                        <div style={{ fontSize:'13px', color:FG4 }}>
+                        <div style={{ fontSize:'14px', color:FG4 }}>
                           {f.last_used_at ? `Last accessed: ${timeAgo(f.last_used_at)}` : 'Never accessed'}
                         </div>
                       )}
@@ -182,27 +182,27 @@ export default function MemoryPanel() {
           return (
             <div>
               {!graphStats?.available && !graphLoading && (
-                <p style={s.emptyMem}>Graph memory unavailable.<br /><span style={{ fontSize:'0.75rem' }}>Set NEO4J_PASSWORD to enable.</span></p>
+                <p style={s.emptyMem}>Graph memory unavailable.<br /><span style={{ fontSize:'14px' }}>Set NEO4J_PASSWORD to enable.</span></p>
               )}
               {graphStats?.available && (
                 <>
                   <div style={{ display:'flex', gap:'0.75rem', marginBottom:'0.75rem' }}>
                     <div style={{ flex:1, background:INSET, border:`1px solid ${LINE}`, padding:'0.5rem', textAlign:'center' }}>
                       <div style={{ fontSize:'1.2rem', fontWeight:700, color:CYN }}>{graphStats.entities}</div>
-                      <div style={{ fontSize:'13px', color:FG4 }}>Entities</div>
+                      <div style={{ fontSize:'14px', color:FG4 }}>Entities</div>
                     </div>
                     <div style={{ flex:1, background:INSET, border:`1px solid ${LINE}`, padding:'0.5rem', textAlign:'center' }}>
                       <div style={{ fontSize:'1.2rem', fontWeight:700, color:GRN }}>{graphStats.relations}</div>
-                      <div style={{ fontSize:'13px', color:FG4 }}>Relations</div>
+                      <div style={{ fontSize:'14px', color:FG4 }}>Relations</div>
                     </div>
                   </div>
 
                   <div style={{ display:'flex', gap:'0.4rem', marginBottom:'0.6rem', alignItems:'center' }}>
                     <input value={graphEntityType} onChange={e => setGraphEntityType(e.target.value)}
-                      placeholder="Type filter (PERSON…)" style={{ ...s.sideSearchInput, flex:1, padding:'0.3rem 0.5rem', fontSize:'0.72rem' }} />
+                      placeholder="Type filter (PERSON…)" style={{ ...s.sideSearchInput, flex:1, padding:'0.3rem 0.5rem', fontSize:'14px' }} />
                     <input type="number" value={graphLimit} min={5} max={200}
                       onChange={e => setGraphLimit(Number(e.target.value))}
-                      style={{ ...s.sideSearchInput, width:'52px', padding:'0.3rem 0.4rem', fontSize:'0.72rem', textAlign:'center' }} />
+                      style={{ ...s.sideSearchInput, width:'52px', padding:'0.3rem 0.4rem', fontSize:'14px', textAlign:'center' }} />
                     <button onClick={() => { loadGraphSample(graphLimit, graphEntityType); setSelectedNode(null) }}
                       disabled={graphSampleLoading} style={s.actionBtn}>
                       {graphSampleLoading ? '…' : '↻'}
@@ -241,7 +241,7 @@ export default function MemoryPanel() {
                                 <circle cx={n.x} cy={n.y} r={nr} fill={fill} stroke={stroke} strokeWidth={1.5} />
                                 {(isSel || isNeighbor || N <= 12) && (
                                   <text x={n.x} y={n.y - nr - 3} textAnchor="middle"
-                                    style={{ fontSize:'7px', fill: isSel ? FG2 : FG4, pointerEvents:'none', userSelect:'none' }}>
+                                    style={{ fontSize:'14px', fill: isSel ? FG2 : FG4, pointerEvents:'none', userSelect:'none' }}>
                                     {n.id.length > 14 ? n.id.slice(0, 13) + '…' : n.id}
                                   </text>
                                 )}
@@ -271,7 +271,7 @@ export default function MemoryPanel() {
                           </button>
                         </div>
                       ) : (
-                        <p style={{ fontSize:'13px', color:FG5, textAlign:'center' }}>Click a node to explore its relations.</p>
+                        <p style={{ fontSize:'14px', color:FG5, textAlign:'center' }}>Click a node to explore its relations.</p>
                       )}
                     </>
                   )}
@@ -296,17 +296,17 @@ export default function MemoryPanel() {
             {conflictsLoading && <p style={s.emptyMem}>Loading…</p>}
             {!conflictsLoading && conflicts.length === 0 && <p style={s.emptyMem}>No conflicts.</p>}
             {!conflictsLoading && conflicts.map(c => {
-              const badgeColor = CONFLICT_BADGE[c.conflict_type] || '#8ba3bd'
+              const badgeColor = CONFLICT_BADGE[c.conflict_type] || 'var(--quiet)'
               return (
                 <div key={c.id} style={{ background:INSET, border:`1px solid ${LINE}`, padding:'0.75rem', marginBottom:'0.6rem' }}>
-                  <span style={{ fontSize:'14px', fontWeight:700, color: badgeColor, background: badgeColor + '18', padding:'0.1em 0.45em', letterSpacing:'0.06em', textTransform:'uppercase', marginBottom:'0.5rem', display:'inline-block' }}>{c.conflict_type}</span>
+                  <span style={{ fontSize:'14px', fontWeight:700, color: badgeColor, background: badgeColor + '18', padding:'0.1em 0.45em', marginBottom:'0.5rem', display:'inline-block' }}>{c.conflict_type}</span>
                   <div style={{ display:'flex', gap:'0.5rem', marginBottom:'0.5rem' }}>
                     <div style={{ flex:1, background:LINE, border:`1px solid ${LINE2}`, padding:'0.5rem 0.65rem', fontSize:'16px', color:FG2, lineHeight:1.5 }}>
-                      <div style={{ fontSize:'13px', color:FG4, marginBottom:'0.2rem' }}>A</div>
+                      <div style={{ fontSize:'14px', color:FG4, marginBottom:'0.2rem' }}>A</div>
                       {c.fact_a}
                     </div>
                     <div style={{ flex:1, background:LINE, border:`1px solid ${LINE2}`, padding:'0.5rem 0.65rem', fontSize:'16px', color:FG2, lineHeight:1.5 }}>
-                      <div style={{ fontSize:'13px', color:FG4, marginBottom:'0.2rem' }}>B</div>
+                      <div style={{ fontSize:'14px', color:FG4, marginBottom:'0.2rem' }}>B</div>
                       {c.fact_b}
                     </div>
                   </div>

@@ -46,10 +46,10 @@ export default function AuditPanel() {
         {rows.map(r => (
           <div key={r.id} style={{ ...s.toolLogRow, marginBottom: '6px' }}>
             <div style={{ color: FG1, fontSize: '14px' }}>{r.action}</div>
-            <div style={{ color: FG4, fontSize: '13px' }}>
+            <div style={{ color: FG4, fontSize:'14px' }}>
               {new Date(r.created_at).toLocaleString()} · by #{r.admin_id}{r.target_user_id != null ? ` · user #${r.target_user_id}` : ''}
             </div>
-            {r.detail && <div style={{ color: FG4, fontSize: '12px', wordBreak: 'break-word' }}>{typeof r.detail === 'string' ? r.detail : JSON.stringify(r.detail)}</div>}
+            {r.detail && <div style={{ color: FG4, fontSize:'14px', wordBreak: 'break-word' }}>{typeof r.detail === 'string' ? r.detail : JSON.stringify(r.detail)}</div>}
           </div>
         ))}
         {more && <button onClick={() => load(rows.length)} disabled={loading} style={s.actionBtn}>Load more</button>}

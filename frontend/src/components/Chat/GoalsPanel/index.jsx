@@ -5,15 +5,15 @@ import ActionNote from '../ActionNote'
 const STATUS_FILTERS = ['all', 'active', 'paused', 'completed']
 
 const STATUS_STYLE = {
-  active:    { color: GRN, bg: 'rgba(85,214,124,0.12)',  border: 'rgba(85,214,124,0.40)'  },
-  paused:    { color: AMB, bg: 'rgba(242,163,60,0.12)',  border: 'rgba(242,163,60,0.40)'  },
-  completed: { color: CYN, bg: 'rgba(79,156,240,0.12)', border: 'rgba(79,156,240,0.40)' },
+  active:    { color: GRN, bg: 'color-mix(in srgb, var(--quiet) 12%, transparent)',  border: 'color-mix(in srgb, var(--quiet) 40%, transparent)'  },
+  paused:    { color: AMB, bg: 'color-mix(in srgb, var(--mark) 12%, transparent)',  border: 'color-mix(in srgb, var(--mark) 40%, transparent)'  },
+  completed: { color: CYN, bg: 'color-mix(in srgb, var(--quiet) 12%, transparent)', border: 'color-mix(in srgb, var(--quiet) 40%, transparent)' },
 }
 
 function StatusBadge({ status }) {
   const st = STATUS_STYLE[status] || STATUS_STYLE.active
   return (
-    <span style={{ fontSize: '12px', fontFamily:"'IBM Plex Mono',ui-monospace,monospace", fontWeight: 700, padding: '1px 6px', background: st.bg, color: st.color, border: `1px solid ${st.border}`, textTransform: 'uppercase', letterSpacing: '0.06em', flexShrink: 0 }}>
+    <span style={{ fontSize:'14px', fontFamily:"'IBM Plex Mono',ui-monospace,monospace", fontWeight: 700, padding: '1px 6px', background: st.bg, color: st.color, border: `1px solid ${st.border}`, flexShrink: 0 }}>
       {status}
     </span>
   )
@@ -24,14 +24,14 @@ export default function GoalsPanel() {
   const { goalsOpen, setGoalsOpen, goals, goalsLoading, statusFilter, changeFilter, formOpen, setFormOpen, editTarget, formTitle, setFormTitle, formDesc, setFormDesc, formStatus, setFormStatus, formSaving, loadGoals, saveGoal, deleteGoal, toggleStatus, linkConversation, openCreate, openEdit } = p.goals
   const { activeConvId } = p.conv
   const { goalsNote } = p.goals
-  const inputStyle = { ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize: '0.82rem', boxSizing: 'border-box' }
+  const inputStyle = { ...s.sideSearchInput, width: '100%', padding: '0.4rem 0.6rem', fontSize:'14px', boxSizing: 'border-box' }
 
   return (
     <div style={s.toolLogPanel}>
       <div style={s.toolLogHdr}>
         <span style={s.toolLogTitle}>🎯 Goals</span>
         <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-          <button onClick={openCreate} style={{ ...s.actionBtn, color: GRN, borderColor: 'rgba(85,214,124,0.40)', padding: '0.2rem 0.6rem' }}>+ New</button>
+          <button onClick={openCreate} style={{ ...s.actionBtn, color: GRN, borderColor: 'color-mix(in srgb, var(--quiet) 40%, transparent)', padding: '0.2rem 0.6rem' }}>+ New</button>
           <button onClick={() => loadGoals(statusFilter)} style={s.refreshBtn} disabled={goalsLoading}>{goalsLoading ? '…' : '↻'}</button>
         </div>
       </div>
@@ -39,14 +39,14 @@ export default function GoalsPanel() {
       <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap', padding: '0.5rem 1.25rem', borderBottom: `1px solid ${LINE}`, flexShrink: 0 }}>
         {STATUS_FILTERS.map(f => (
           <button key={f} onClick={() => changeFilter(f)}
-            style={{ ...s.wsPill, ...(statusFilter === f ? s.wsPillActive : {}), textTransform: 'capitalize' }}>
+            style={{ ...s.wsPill, ...(statusFilter === f ? s.wsPillActive : {}) }}>
             {f}
           </button>
         ))}
       </div>
 
       {formOpen && (
-        <div style={{ position: 'absolute', inset: 0, background: '#0d131d', zIndex: 2, display: 'flex', flexDirection: 'column' }}>
+        <div style={{ position: 'absolute', inset: 0, background: 'var(--panel-2)', zIndex: 2, display: 'flex', flexDirection: 'column' }}>
           <div style={s.toolLogHdr}>
             <span style={s.toolLogTitle}>{editTarget ? 'Edit Goal' : 'New Goal'}</span>
             <button onClick={() => setFormOpen(false)} style={s.closeBtn}>✕</button>
@@ -85,7 +85,7 @@ export default function GoalsPanel() {
         <ActionNote note={goalsNote} />
         {goalsLoading && goals.length === 0 && <p style={s.emptyMem}>Loading…</p>}
         {!goalsLoading && goals.length === 0 && (
-          <p style={s.emptyMem}>No goals{statusFilter !== 'all' ? ` with status "${statusFilter}"` : ''}.<br /><span style={{ fontSize: '0.75rem' }}>Use + New to add one.</span></p>
+          <p style={s.emptyMem}>No goals{statusFilter !== 'all' ? ` with status "${statusFilter}"` : ''}.<br /><span style={{ fontSize:'14px' }}>Use + New to add one.</span></p>
         )}
         {goals.map(goal => {
           const linkedCount = goal.linked_conversation_ids?.length || 0
@@ -102,27 +102,27 @@ export default function GoalsPanel() {
                 </div>
               )}
               {linkedCount > 0 && (
-                <div style={{ fontSize: '13px', color: FG4, marginTop: '3px' }}>
+                <div style={{ fontSize:'14px', color: FG4, marginTop: '3px' }}>
                   🔗 {linkedCount} conversation{linkedCount !== 1 ? 's' : ''}
                 </div>
               )}
               <div style={{ display: 'flex', gap: '0.3rem', marginTop: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
                 {goal.status !== 'completed' && (
                   <button onClick={() => toggleStatus(goal)}
-                    style={{ ...s.attachBtn, ...(goal.status === 'active' ? s.attachedBtn : {}), fontSize: '0.68rem' }}>
+                    style={{ ...s.attachBtn, ...(goal.status === 'active' ? s.attachedBtn : {}), fontSize:'14px' }}>
                     {goal.status === 'active' ? '● Active' : '○ Paused'}
                   </button>
                 )}
                 {activeConvId && goal.status === 'active' && (
                   <button onClick={() => !alreadyLinked && linkConversation(goal.id, activeConvId)}
                     disabled={alreadyLinked}
-                    style={{ ...s.attachBtn, fontSize: '0.68rem', color: alreadyLinked ? FG4 : CYN, borderColor: alreadyLinked ? LINE2 : `rgba(79,156,240,0.40)`, cursor: alreadyLinked ? 'default' : 'pointer' }}>
+                    style={{ ...s.attachBtn, fontSize:'14px', color: alreadyLinked ? FG4 : CYN, borderColor: alreadyLinked ? LINE2 : `color-mix(in srgb, var(--quiet) 40%, transparent)`, cursor: alreadyLinked ? 'default' : 'pointer' }}>
                     {alreadyLinked ? '✓ Linked' : '🔗 Link conv'}
                   </button>
                 )}
                 <div style={{ flex: 1 }} />
-                <button onClick={() => openEdit(goal)} style={{ ...s.actionBtn, fontSize: '0.68rem' }}>Edit</button>
-                <button onClick={() => deleteGoal(goal.id)} style={{ ...s.delBtn, fontSize: '0.68rem' }}>🗑</button>
+                <button onClick={() => openEdit(goal)} style={{ ...s.actionBtn, fontSize:'14px' }}>Edit</button>
+                <button onClick={() => deleteGoal(goal.id)} style={{ ...s.delBtn, fontSize:'14px' }}>🗑</button>
               </div>
             </div>
           )

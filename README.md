@@ -13,11 +13,13 @@ Inference: NVIDIA NIM today, or any OpenAI-compatible endpoint.
 
 *A keyword-routed streaming reply (fast role, then reasoning role), then the agent tool loop
 reading an attached file. Each reply shows its model, a token and cost meter, and
-retrieval-grounding badges.*
+retrieval-grounding badges.
+Recorded on an earlier version of the screen.*
 
 ## Try it live
 
-**[https://eidetic.work](https://eidetic.work)**, log in with:
+**[https://eidetic.work](https://eidetic.work)** opens the intro page. The app is at
+**[https://eidetic.work/demo/](https://eidetic.work/demo/)**, in a light and a dark look. Log in with:
 
 ```
 username:  demo

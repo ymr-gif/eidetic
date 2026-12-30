@@ -22,7 +22,11 @@ from .chain import (
     ALL_FAILED, CUT_OFF, PICTURE_FAILED, auto_chain, can_use_tools, chosen_down_event, fallback_detail,
     left_out_event, order_for_tools, picture_chain, with_pick,
 )
-from .context import build_context_messages, apply_context_budget, _needs_memory_tool
+from llm.service import kept_pictures
+from llm.service.picture_turn import picture_turn
+from llm.pictures import RULE as PICTURE_RULE, SEEN_RULE
+from .context import build_context_messages, apply_context_budget, TOOL_NOTE, _needs_memory_tool
+from .remember import NOT_SAVED_YET, fact_to_remember
 
 MAX_TOOL_ITERATIONS = 60
 # Runaway-loop guard: abort when the SAME tool is called with the SAME args
@@ -254,7 +258,15 @@ def _is_cacheable(
     ))
 
 
-async def generate_stream(
+async def generate_stream(*args, **kw):
+    """One chat turn, as events. A picture goes through picture_turn when the local reader is set up."""
+    turn = picture_turn(_stream_turn, args, kw) if kw.get("image_b64") and config.PICTURE_READER_URL \
+        else _stream_turn(*args, **kw)
+    async for ev in turn:
+        yield ev
+
+
+async def _stream_turn(
     message:          str,
     history:          list[dict],
     memory_sheet:     str,
@@ -284,6 +296,9 @@ async def generate_stream(
     query_emb:        list | None       = None,
     embed_status:     str               = "ok",
     model_calls:      list[dict] | None = None,
+    nvidia_refused:   list[int] | None = None,   # set: one quick try with the picture, statuses go here
+    picture_text:     str | None        = None,  # set: the picture was read here, answer from this
+    pictures:         list[dict]        = (),    # sent earlier in this chat (kept_pictures.load)
 ):
     use_cache = not _needs_memory_tool(message) and _is_cacheable(
         user_id=user_id, history=history, model_params=model_params, image_b64=image_b64,
@@ -292,6 +307,7 @@ async def generate_stream(
         retrieved_chunks=retrieved_chunks, graph_context=graph_context,
         graph_facts=graph_facts, active_goals=active_goals,
         recent_insights=recent_insights, last_session=last_session,
+        pictures=pictures,
     )
     history_tail  = "\n".join(m["content"] for m in (history or [])[-_CACHE_HISTORY_TAIL:])
     cache_model   = model_override or ""
@@ -313,8 +329,10 @@ async def generate_stream(
 
     # Model selection priority: image → explicit override → file tools → memory write → router
     left_out = None
-    if image_b64 and not IMAGE_OCR_ENABLED:
+    if image_b64 and picture_text is None and (nvidia_refused is not None or not IMAGE_OCR_ENABLED):
         fallback_chain = picture_chain(model_override)
+        if nvidia_refused is not None:
+            fallback_chain = fallback_chain[:1]
         wanted, route_reason = fallback_chain[0], "vision"
     else:
         # The biggest model first for files, "remember this" and tasks: small ones handle tools
@@ -428,17 +446,27 @@ async def generate_stream(
     # (see the llama-drop guard below) so a goodbye gets a one-line ack from the
     # cheap keyword-routed model instead of the tool-eager reasoning model.
     _closing = intent == "closing"
-    if _closing:
+    # A picture is a stranger's text: nothing in it may reach a tool.
+    if _closing or image_b64:
         injected_tools = []
         tools = None
+    # The same holds after a picture, more loosely: see kept_pictures.
+    _guarded = bool(pictures)
+    if _guarded:
+        injected_tools = [t for t in injected_tools if kept_pictures.tool_allowed(t.name, message)]
+        tools = [t.schema for t in injected_tools] or None
+    _offered = {t.name for t in injected_tools}
+
     # Tool turns (file ops) should not degrade to 8B — it emits tool calls as plain
     # text instead of using the tool-calling API. It is the last resort, without tools.
     _no_tools_model = None
     if tools:
         fallback_chain, _no_tools_model = order_for_tools(fallback_chain, picked=model_override)
 
-    if image_b64 and image_mime_type:
-        if IMAGE_OCR_ENABLED:
+    if picture_text is not None:
+        user_msg = {"role": "user", "content": f"{message}\n\n{picture_text}"}
+    elif image_b64 and image_mime_type:
+        if IMAGE_OCR_ENABLED and nvidia_refused is None:
             import io
             from services.processor import extract_image_from_bytes
             img_bytes = base64.b64decode(image_b64)
@@ -474,7 +502,7 @@ async def generate_stream(
         graph_facts=graph_facts, active_goals=active_goals,
         recent_insights=recent_insights,
         conflicted_facts=conflicted_facts, last_session=last_session,
-        intent=intent,
+        intent=intent, pictures=pictures,
     ) + [user_msg]
 
     # Inject active tools' behavioral rules once (de-duped), as a single block at
@@ -519,6 +547,9 @@ async def generate_stream(
             "is a normal question/task unrelated to files/schedule/email, just answer normally — do NOT "
             "ask about the connected services."
         )})
+    if image_b64:
+        _rules_block.append({"role": "system",
+                             "content": PICTURE_RULE if picture_text is not None else SEEN_RULE})
     if _rules_block:
         base_messages[1:1] = _rules_block
 
@@ -589,7 +620,8 @@ async def generate_stream(
             _t_call = time.monotonic()
             _gen = call_stream(current_model, tool_messages, request_id, _iter_params,
                                None if _force_no_tools or current_model == _no_tools_model
-                               or not can_use_tools(current_model) else tools)
+                               or not can_use_tools(current_model) else tools,
+                               **({"quick": True, "refused": nvidia_refused} if nvidia_refused is not None else {}))
             try:
                 async for chunk in _gen:
                     _silent = False
@@ -599,7 +631,9 @@ async def generate_stream(
                         _budget_reason = f"Response stopped — connection time budget exceeded ({config.STREAM_TOTAL_TIMEOUT}s)"
                         break
                     elif isinstance(chunk, dict) and "__tool_calls__" in chunk:
-                        tool_calls_done = chunk["__tool_calls__"]
+                        # A model can ask for a tool that wasn't offered. A picture turn runs none.
+                        if not image_b64:
+                            tool_calls_done = chunk["__tool_calls__"]
                     elif isinstance(chunk, dict) and "__usage__" in chunk:
                         nim_usage = _this_call["usage"] = chunk["__usage__"]
                     elif isinstance(chunk, str):
@@ -645,9 +679,12 @@ async def generate_stream(
                 logger.warning("[service] stream_failed model=%s started=%s err=%s", current_model, started, e)
                 # In the background, so this response is not delayed.
                 asyncio.create_task(check_promotion_for_failed_model(current_model))
-                if started:
-                    yield {"type": "error", "message": "Stream interrupted"}
+                if started and nvidia_refused is None and (tool_call_counts or idx == len(fallback_chain) - 1):
+                    yield {"type": "error", "message": CUT_OFF}
                     return
+                if started:
+                    # The next model writes the whole answer again, so this half goes.
+                    yield {"type": "preamble_discard"}
                 stream_broke = True
                 break
 
@@ -686,6 +723,15 @@ async def generate_stream(
                         )})
                         _force_no_tools = True
                         break
+
+                    if _guarded and (fn_name not in _offered
+                                     or not kept_pictures.call_allowed(fn_name, args, message)):
+                        logger.warning("[service] tool_refused_with_picture tool=%s", fn_name)
+                        tool_messages.append({"role": "assistant", "tool_calls": [tc]})
+                        tool_messages.append({"role": "tool", "tool_call_id": tc["id"],
+                                              "content": kept_pictures.NOT_RUN})
+                        _force_no_tools = True
+                        continue
 
                     yield {"type": "tool_call", "name": fn_name, "args": args}
                     args_summary = json.dumps(args, sort_keys=True)[:80]
@@ -739,7 +785,7 @@ async def generate_stream(
                     # Tool output is live and often private, so this answer is not saved.
                     use_cache = False
                     tool_messages.append({"role": "assistant", "tool_calls": [tc]})
-                    tool_messages.append({"role": "tool", "tool_call_id": tc["id"], "content": result[:12000]})
+                    tool_messages.append({"role": "tool", "tool_call_id": tc["id"], "content": TOOL_NOTE + result[:12000]})
 
                     # After a listing tool returns, force the model to respond in text
                     # (declared per-tool via post_call_system_msg) — without this the 70B

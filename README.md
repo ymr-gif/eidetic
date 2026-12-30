@@ -45,6 +45,8 @@ status page telling you when it was last seen, rather than a dead link.
 - **Graph memory.** Entities and relations extracted after each reply into a per-user Neo4j graph.
 - **Agent tool loop.** Native function calling over file, graph, memory, web search and
   URL-fetch tools. Memory writes and calendar writes wait for the user to confirm.
+- **Pictures.** A picture in chat goes to a NIM picture model. If that refuses, a small reader in
+  its own container, with no internet access, turns the picture into words.
 - **Operations.** Per-user spend caps, invite-gated registration, an optional pause after
   repeated wrong passwords, an admin audit log, Prometheus metrics with a Grafana dashboard, and daily database backups.
 
@@ -58,7 +60,7 @@ Thresholds, the full tool table and everything else: [docs/features.md](docs/fea
 - **Inference backend.** NVIDIA NIM is a test backend. The app targets a self-hosted home
   server (llama.cpp/GGUF) through one OpenAI-compatible endpoint, so porting is a config
   change (`LLM_BACKEND=homeserver`), not a rewrite.
-- **Optional features.** Image OCR, voice input, web search and the email digest ship switched
+- **Optional features.** PaddleOCR, voice input, web search and the email digest ship switched
   off. Each has a flag in `.env.example`.
 
 ## Architecture
@@ -146,6 +148,7 @@ backend/    FastAPI app: api/ (routes), llm/ (routing, retrieval, memory, tools)
             services/ (workers, connectors), alembic/ (migrations), tests/
 frontend/   React + Vite UI
 docker/     Compose files, Dockerfiles, nginx, Grafana provisioning
+picture-reader/  Small service that reads pictures on this server
 edge/       Cloudflare Worker in front of the public demo (offline page when the server is down)
 docs/       features, API reference, configuration
 ```

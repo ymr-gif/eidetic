@@ -81,8 +81,9 @@ The three Google connectors (Drive, Calendar, Gmail) are implemented end to end:
 - Calendar **writes never hit Google from the tool loop** — confirm sentinel flow verified live (create → confirm → execute → delete) for already-connected sources.
 - A scheduler job re-syncs all active sources every 6h.
 
-## Image OCR & Voice Input
-- **Image OCR** (`IMAGE_OCR_ENABLED`, default off): CPU PaddleOCR extracts text from uploaded/pasted images and scanned PDFs (pypdfium2 render fallback, ≤20 pages); text is embedded and injected as context — no vision model required.
+## Pictures, OCR & Voice Input
+- **Pictures**: a picture in chat goes to a NIM picture model; if that refuses, the reader in `picture-reader/` (its own container, no internet access) gets the words and a rough description, and the chat model answers from them. Uploaded picture files are read by the reader. An empty `PICTURE_READER_URL` turns it off.
+- **Image OCR** (`IMAGE_OCR_ENABLED`, default off): CPU PaddleOCR reads scanned PDFs (pypdfium2 render fallback, ≤20 pages), and pictures when the reader is off.
 - **Voice input** (`VOICE_ENABLED`, default off): `POST /api/transcribe` accepts an audio upload, transcribes via the pluggable `ASR_BACKEND`, and injects the text as a chat message.
 
 ## Notifications

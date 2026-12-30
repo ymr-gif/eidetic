@@ -61,7 +61,7 @@ MODELS = {
 # needs alembic migration 049 (halfvec(2048) columns) plus a full re-embed — no
 # longer the "no re-embed" no-op it used to be when both sides were 1024-d.
 MODEL_EMBEDDING   = os.getenv("MODEL_EMBEDDING",   "nvidia/nemotron-3-embed-1b")
-MODEL_VISION      = os.getenv("MODEL_VISION",      "meta/llama-3.2-90b-vision-instruct")
+MODEL_VISION      = os.getenv("MODEL_VISION",      "nvidia/nemotron-3.5-super-vl-120b-a12b")
 EMBEDDING_DIM     = int(os.getenv("EMBEDDING_DIM", "2048"))
 
 # ── Reasoning-model request budget hotfix (2026-09-20) ────────────
@@ -83,6 +83,7 @@ MODEL_REQUEST_EXTRAS: dict[str, dict] = {
     "openai/gpt-oss-20b":                 {"reasoning_effort": "low"},          # no full off switch
     "nvidia/nemotron-3-super-120b-a12b":  {"chat_template_kwargs": {"enable_thinking": False}},
     "deepseek-ai/deepseek-v4-flash-0731": {"chat_template_kwargs": {"thinking": False}},
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": {"chat_template_kwargs": {"enable_thinking": False}},
 }
 # Per-model max_tokens floor for a model whose lowest reasoning
 # setting still isn't a full off switch and can starve a small budget — verified
@@ -213,6 +214,11 @@ TAVILY_API_KEY     = os.getenv("TAVILY_API_KEY", "")
 
 # ── Image / CPU-OCR ──────────────────────────────────────────────────
 IMAGE_OCR_ENABLED = os.getenv("IMAGE_OCR_ENABLED", "false").lower() == "true"
+# The small reader on this server (picture-reader/), used when NVIDIA can't see a picture.
+# Empty turns it off. NVIDIA gets one try this long, and is left alone this long after it says no.
+PICTURE_READER_URL   = os.getenv("PICTURE_READER_URL", "http://picture-reader:8100").strip().rstrip("/")
+PICTURE_NIM_TIMEOUT  = _int_env("PICTURE_NIM_TIMEOUT", 15)
+PICTURE_NIM_COOLDOWN = _int_env("PICTURE_NIM_COOLDOWN", 600)
 
 # ── Voice / STT ─────────────────────────────────
 VOICE_ENABLED = os.getenv("VOICE_ENABLED", "false").lower() == "true"
@@ -270,7 +276,8 @@ CONTEXT_WINDOWS: dict[str, int] = {
     # "openai/gpt-oss-120b":                       131072,  # EOL 09-03
     # "nvidia/llama-3.3-nemotron-super-49b-v1":    131072,  # gone alongside gpt-oss-120b (was the fallback)
     "meta/llama-3.3-70b-instruct":               131072,
-    "meta/llama-3.2-90b-vision-instruct":        131072,
+    "meta/llama-3.2-90b-vision-instruct":        131072,  # retired
+    "nvidia/nemotron-3.5-super-vl-120b-a12b":    131072,
     # live as of 2026-09-19 — context windows per NVIDIA model cards; 32768 used
     # as the safe floor where a card figure wasn't confirmable.
     "openai/gpt-oss-20b":                        131072,
@@ -291,6 +298,7 @@ MODEL_PRICING: dict[str, dict[str, float]] = {
     # "nvidia/llama-3.3-nemotron-super-49b-v1":    {"input": 0.10, "output": 0.40},  # gone alongside gpt-oss-120b
     "meta/llama-3.3-70b-instruct":               {"input": 0.77, "output": 0.77},
     "meta/llama-3.2-90b-vision-instruct":        {"input": 0.16, "output": 0.16},
+    "nvidia/nemotron-3.5-super-vl-120b-a12b":    {"input": 0.16, "output": 0.40},  # rate unconfirmed
     # live as of 2026-09-19 — rates unconfirmed at NVIDIA (catalog just swapped),
     # set no lower than the retired predecessor's rate; conservative estimates,
     # revisit once build.nvidia.com/explore/llm publishes real numbers.

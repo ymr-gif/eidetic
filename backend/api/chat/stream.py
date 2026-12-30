@@ -159,8 +159,14 @@ async def chat_stream(
 
     system_prompt = conv.system_prompt or None
 
+    # Kept on the person's message: that a picture came with it, and later what was read in it.
+    said: dict = {"picture": {"text": ""}} if req.image_b64 else {}
+    if ctx.get("pictures_lost"):
+        said["pictures_lost"] = True
+
     if req.compare:
-        await db.commit()
+        # Compare passes no picture on, so for these models it is one they don't have.
+        sent = [{"asked": req.message, "text": ""}] if req.image_b64 else []
         common  = service.build_context_messages(
             ctx["memory_sheet"], ctx["project_summary"], ctx["retrieved"],
             ctx["history_summary"], ctx["history"],
@@ -170,6 +176,7 @@ async def chat_stream(
             active_goals=ctx.get("active_goals", ""),
             conflicted_facts=ctx.get("conflicted_facts", frozenset()),
             last_session=last_session,
+            pictures=ctx.get("pictures", []) + sent,
         )
         t_cmp = metrics.record_request_start()
 
@@ -197,7 +204,7 @@ async def chat_stream(
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    user_msg = Message(conversation_id=conv.id, role="user", content=req.message)
+    user_msg = Message(conversation_id=conv.id, role="user", content=req.message, render_meta=said or None)
     db.add(user_msg)
     conv.updated_at = datetime.now(timezone.utc)
     await db.flush()
@@ -270,9 +277,12 @@ async def chat_stream(
                 intent=ctx.get("intent", "question"),
                 query_emb=ctx.get("query_emb"),
                 embed_status=ctx.get("embed_status", "ok"),
-                model_calls=model_calls,
+                model_calls=model_calls, pictures=ctx.get("pictures", []),
             ):
-                if event["type"] == "token":
+                if event["type"] == "picture_text":   # not for the page: saved with the message
+                    user_msg.render_meta = {**said, "picture": {"text": event["text"]}}
+
+                elif event["type"] == "token":
                     accumulated.append(event["content"])
                     yield f"data: {_json.dumps(event)}\n\n"
 

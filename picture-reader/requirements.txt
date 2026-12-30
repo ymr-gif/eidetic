@@ -1,0 +1,16 @@
+# Installed with --no-deps: every package the reader needs is named here.
+# opencv-python-headless stands in for the opencv-python that RapidOCR asks for.
+rapidocr-onnxruntime==1.4.4
+onnxruntime==1.31.1
+flatbuffers==26.12.11
+protobuf==7.37.1
+packaging==26.4
+numpy==2.4.6
+opencv-python-headless==4.14.0.94
+pillow==12.3.0
+pyclipper==1.4.0
+shapely==2.1.2
+PyYAML==6.0.3
+six==1.17.0
+tqdm==4.70.2
+tokenizers==0.22.2

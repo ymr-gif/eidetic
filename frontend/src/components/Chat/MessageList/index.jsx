@@ -49,7 +49,7 @@ export default function MessageList({
         )
       })}
       {pendingWriteFact && (
-        <Card title="Save this to memory?" body={pendingWriteFact} yes="Save"
+        <Card title="Save this to memory?" body={pendingWriteFact} yes="Accept"
           onYes={() => onAcceptWrite(pendingWriteFact)} onNo={onDismissWrite} />
       )}
       {pendingCalendarWrite && (

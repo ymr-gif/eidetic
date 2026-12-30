@@ -19,11 +19,11 @@ export default function ToolLogPanel() {
         </div>
       </div>
       <div style={{ padding:'0.5rem 1.25rem', borderBottom:`1px solid ${LINE}`, flexShrink:0, display:'flex', gap:'0.4rem' }}>
-        <button onClick={() => setToolLogAll(false)} disabled={!activeConvId}
+        <button onClick={() => setToolLogAll(false)} disabled={!activeConvId} aria-pressed={!showAll}
           style={{ ...s.wsPill, ...(!showAll ? s.wsPillActive : {}) }}>
           This conversation
         </button>
-        <button onClick={() => setToolLogAll(true)}
+        <button onClick={() => setToolLogAll(true)} aria-pressed={showAll}
           style={{ ...s.wsPill, ...(showAll ? s.wsPillActive : {}) }}>
           All
         </button>

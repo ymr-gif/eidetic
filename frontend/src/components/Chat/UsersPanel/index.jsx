@@ -76,7 +76,7 @@ export default function UsersPanel() {
     <div style={s.toolLogPanel}>
       <div style={s.toolLogHdr}>
         <span style={s.toolLogTitle}>Users</span>
-        <button onClick={load} style={s.refreshBtn}>↻</button>
+        <button onClick={load} style={s.refreshBtn}>Refresh</button>
       </div>
       <div style={s.toolLogBody}>
         <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Find a user"

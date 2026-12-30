@@ -63,7 +63,7 @@ export default function TemplatesPanel({ userRole }) {
         <span style={s.toolLogTitle}>Templates</span>
         <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
           <button onClick={() => { setNote(null); setForm({ name: '', description: '', content: '', is_shared: false }) }} style={s.actionBtn}>+ New</button>
-          <button onClick={load} style={s.refreshBtn}>↻</button>
+          <button onClick={load} style={s.refreshBtn}>Refresh</button>
         </div>
       </div>
 
@@ -71,7 +71,7 @@ export default function TemplatesPanel({ userRole }) {
         <div style={{ position: 'absolute', inset: 0, background: 'var(--panel-2)', zIndex: 2, display: 'flex', flexDirection: 'column' }}>
           <div style={s.toolLogHdr}>
             <span style={s.toolLogTitle}>{form.id ? 'Edit template' : 'New template'}</span>
-            <button onClick={() => setForm(null)} style={s.closeBtn}>✕</button>
+            <button onClick={() => setForm(null)} style={s.closeBtn}>Cancel</button>
           </div>
           <div style={{ flex: 1, overflowY: 'auto', padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             <div>

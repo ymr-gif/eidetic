@@ -11,10 +11,10 @@ export default function ToolLogPanel() {
   return (
     <div style={s.toolLogPanel}>
       <div style={s.toolLogHdr}>
-        <span style={s.toolLogTitle}>🔧 AI Tool Call History</span>
+        <span style={s.toolLogTitle}>What the tools did</span>
         <div style={{ display:'flex', gap:'0.4rem', alignItems:'center' }}>
           <button onClick={() => loadToolLogs(showAll ? null : activeConvId)} style={s.refreshBtn} disabled={toolLogsLoading}>
-            {toolLogsLoading ? '…' : '↻'}
+            {toolLogsLoading ? '…' : 'Refresh'}
           </button>
         </div>
       </div>
@@ -37,7 +37,7 @@ export default function ToolLogPanel() {
         {!toolLogsLoading && toolLogs.map(log => (
           <div key={log.id} style={s.toolLogRow}>
             <div style={s.toolLogMeta}>
-              <span style={s.toolLogName}>⚙ {log.tool_name}</span>
+              <span style={s.toolLogName}>{log.tool_name}</span>
               <span style={s.toolLogTime}>{fmtDate(log.created_at)}</span>
             </div>
             {log.args && Object.keys(log.args).length > 0 && (

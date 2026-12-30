@@ -74,6 +74,23 @@ export default function useMemory(token) {
     const res = await runMem('save', () => apiCall(token, 'PUT', '/api/memory', { content: editContent, project_summary: editProj }), 'Memory saved')
     if (res.ok) { showSheet(res.data); setMemTab('view') }
     setMemSaving(false)
+    return res.ok
+  }
+
+  async function changeLine(field, line, next) {
+    const res = await runMem('line', async () => {
+      const cur = await apiCall(token, 'GET', '/api/memory')
+      if (!cur.ok) return cur
+      const lines = (cur.data?.[field] || '').split('\n')
+      const i = lines.indexOf(line)
+      if (i < 0) { showSheet(cur.data); return { ok: false, error: 'Memory changed in the meantime. Look again.' } }
+      if (next === null) lines.splice(i, 1)
+      else lines[i] = next
+      const body = { content: cur.data.content || '', project_summary: cur.data.project_summary || '', [field]: lines.join('\n') }
+      return apiCall(token, 'PUT', '/api/memory', body)
+    }, next === null ? 'Forgotten' : 'Saved')
+    if (res.ok) showSheet(res.data)
+    return res.ok
   }
 
   const loadConflicts = useCallback(async () => {
@@ -159,6 +176,7 @@ export default function useMemory(token) {
     openEdit,
     cancelEdit,
     saveEdit,
+    changeLine,
     exportMemory,
     handleImport,
     memBusy, memNote, setMemNote,

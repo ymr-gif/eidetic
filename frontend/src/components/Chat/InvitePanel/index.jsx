@@ -9,9 +9,9 @@ export default function InvitePanel() {
   return (
     <div style={s.invitePanel}>
       <div style={s.inviteHdr}>
-        <span style={s.inviteTitle}>⚡ Invite Tokens</span>
+        <span style={s.inviteTitle}>Invite codes</span>
         <div style={{ display:'flex', gap:'0.4rem', alignItems:'center' }}>
-          <button onClick={loadInvites} style={s.refreshBtn} disabled={inviteLoading}>{inviteLoading ? '…' : '↻'}</button>
+          <button onClick={loadInvites} style={s.refreshBtn} disabled={inviteLoading}>{inviteLoading ? '…' : 'Refresh'}</button>
         </div>
       </div>
       <div style={s.inviteBody}>
@@ -48,10 +48,10 @@ export default function InvitePanel() {
           </div>
         ))}
         <div style={{ borderTop:`1px solid ${LINE}`, marginTop:'1rem', paddingTop:'1rem' }}>
-          <div style={{ fontSize:'16px', color:FG3, marginBottom:'0.5rem', fontFamily:DISP }}>⚙ Embeddings</div>
+          <div style={{ fontSize:'16px', color:FG3, marginBottom:'0.5rem', fontFamily:DISP }}>Search index</div>
           <button onClick={triggerReEmbed} disabled={reEmbedding}
             style={{ ...s.actionBtn, width:'100%', background: reEmbedding ? `color-mix(in srgb, var(--quiet) 8%, transparent)` : undefined }}>
-            {reEmbedding ? 'Queuing…' : '↺ Re-embed All'}
+            {reEmbedding ? 'Queuing…' : 'Rebuild for all users'}
           </button>
           {reEmbedMsg && <div style={{ fontSize:'14px', color: reEmbedOk ? GRN : RED, marginTop:'0.4rem' }}>{reEmbedMsg}</div>}
           <div style={{ fontSize:'14px', color:FG5, marginTop:'0.3rem' }}>Re-embeds all file chunks and messages. Use after changing MODEL_EMBEDDING.</div>

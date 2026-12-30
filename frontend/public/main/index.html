@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en" data-look="light">
+<head>
+<meta charset="utf-8">
+<title>Eidetic, an AI chat that remembers you</title>
+<meta name="description" content="An AI chat that remembers you, and shows where its answers come from. Tell Eidetic something once and it’s there in your next chat.">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F7F6">
+<script src="/main/look.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@96,600;96,700&family=IBM+Plex+Mono:wght@400&family=IBM+Plex+Sans:wght@400;500;600&family=Schibsted+Grotesk:wght@400;500;600&display=swap">
+<style>
+/* ---------- the two modes, as values ---------- */
+:root{
+  color-scheme:light;
+  --bg:#F5F7F6; --panel:#FFFFFF; --panel-2:#EDF1EF; --bubble:#E6ECE9;
+  --rule:#CBD5D1; --rule-in:#DCE4E0; --rule-btn:#B9C5C0; --rule-field:#CBD5D1;
+  --text:#14211D; --quiet:#3B4A45; --small:#51605B; --radio:#8A9893;
+  --btn:#123D30; --btn-over:#0B4A38; --btn-text:#FFFFFF; --over:#E4EAE7; --link-over:#0B6B4F;
+  --r:10px; --r-btn:6px; --btn-h:56px;
+  --sans:'Schibsted Grotesk',Arial,sans-serif; --head:'Schibsted Grotesk',Arial,sans-serif;
+  --mono:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;
+}
+:root[data-look="dark"]{
+  color-scheme:dark;
+  --bg:#0C1017; --panel:#141C28; --panel-2:#1E2938; --bubble:#223044;
+  --rule:#2A3646; --rule-in:#2A3646; --rule-btn:#4A5A6E; --rule-field:#3A4A5E;
+  --text:#EEF2F6; --quiet:#AAB7C5; --small:#AAB7C5; --radio:#7F8EA0;
+  --btn:#F5A83D; --btn-over:#FFC163; --btn-text:#0C1017; --over:#141C28; --link-over:#F5A83D;
+  --amber:#F5A83D;
+  --r:12px; --r-btn:33px; --btn-h:60px;
+  --sans:'IBM Plex Sans',Arial,sans-serif; --head:'Bricolage Grotesque',Arial,sans-serif;
+}
+
+/* ---------- shared ground ---------- */
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;scroll-padding-top:88px;background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:17px;line-height:27px;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+@supports (overflow:clip){body{overflow-x:clip}}
+h1,h2,h3,p,ul,ol,dl,dd,fieldset{margin:0;padding:0}
+ul,ol{list-style:none}
+fieldset{border:0;min-width:0}
+a{color:var(--text);text-underline-offset:3px}
+a:hover{color:var(--link-over)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--text);outline-offset:3px;border-radius:4px}
+.vh{position:absolute!important;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.wrap{max-width:1200px;margin:0 auto;padding-left:40px;padding-right:40px}
+.path{font-family:var(--mono);font-size:13px;line-height:24px;overflow-wrap:anywhere}
+
+h2{font-family:var(--head);text-wrap:balance}
+.lead,.txt p,.note p,.rows .is{text-wrap:pretty}
+:root[data-look="light"] h2{font-size:38px;line-height:46px;font-weight:500;letter-spacing:-1px}
+:root[data-look="dark"] h2{font-size:clamp(36px,4.1vw,46px);line-height:1.087;font-weight:700;letter-spacing:-.015em}
+
+/* the mark: a highlighter in light, amber in dark */
+:root[data-look="light"] .hl{background:linear-gradient(transparent 9%,#FFE36E 9%,#FFE36E 91%,transparent 91%) no-repeat 0 0/100% 100%;padding:0 .07em;margin:0 -.07em;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+:root[data-look="dark"] .hl.kept{color:var(--amber);font-weight:600}
+
+.btn{display:inline-block;height:var(--btn-h);line-height:calc(var(--btn-h) - 2px);padding:0 30px;border:1px solid var(--btn);border-radius:var(--r-btn);background:var(--btn);color:var(--btn-text);font-size:18px;font-weight:600;text-decoration:none;text-align:center;white-space:nowrap;cursor:pointer}
+.btn:hover{background:var(--btn-over);border-color:var(--btn-over);color:var(--btn-text)}
+.btn.line{background:transparent;border-color:var(--rule-btn);color:var(--text);font-weight:500;padding:0 24px}
+.btn.line:hover{background:var(--over);border-color:var(--rule-btn);color:var(--text)}
+.btn.line.strong{border-color:var(--text)}
+:root[data-look="dark"] .btn{font-size:19px;padding:0 34px}
+:root[data-look="dark"] .btn.line{padding:0 28px}
+
+/* ---------- header and switch ---------- */
+.top{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid transparent}
+.top.moved{border-bottom-color:var(--rule)}
+.bar{display:flex;align-items:center;height:72px;font-size:16px}
+.brand{font-family:var(--head);font-size:22px;line-height:44px;font-weight:600;letter-spacing:-.4px;text-decoration:none;margin-right:auto}
+.brand:hover{color:var(--text)}
+:root[data-look="dark"] .brand{font-size:26px;font-weight:700;letter-spacing:-.6px}
+.bar nav{display:flex}
+.bar nav a{line-height:44px;padding:0 14px;text-decoration:none;color:var(--quiet)}
+.bar nav a:hover{color:var(--text)}
+.bar .in{line-height:44px;font-weight:500;padding-left:4px}
+.look{display:none;flex:none;margin:0 20px 0 14px;padding:3px;border:1px solid var(--rule-btn);border-radius:calc(var(--r-btn) + 3px)}
+.js .look{display:flex}
+.look button{position:relative;flex:none;display:flex;align-items:center;gap:8px;height:36px;padding:0 13px;border:0;border-radius:var(--r-btn);background:transparent;color:var(--quiet);font-size:15px;line-height:20px;font-weight:500;cursor:pointer}
+.look button::after{content:"";position:absolute;inset:-4px 0}
+.look button:hover{color:var(--text)}
+.look svg{display:block}
+.look [aria-pressed="true"]{color:var(--text)}
+:root[data-look="light"] .look [aria-pressed="true"]{background:#FFE36E}
+:root[data-look="dark"] .look [aria-pressed="true"]{background:var(--bubble);color:var(--amber)}
+
+/* ---------- pieces ---------- */
+.hero h1{font-family:var(--head)}
+:root[data-look="light"] .hero h1{font-size:clamp(50px,5.7vw,68px);line-height:1.176;font-weight:500;letter-spacing:-.032em}
+:root[data-look="dark"] .hero h1{font-size:clamp(66px,7.7vw,92px);line-height:.98;font-weight:700;letter-spacing:-.024em}
+.fn{font-family:var(--mono);font-size:17px;line-height:17px;letter-spacing:0;vertical-align:top;position:relative;top:6px;margin-left:5px;text-decoration:none}
+.fn::after{content:"";position:absolute;inset:-14px -12px}
+:root[data-look="dark"] .fn{display:none}
+.lead{max-width:600px;font-size:20px;line-height:31px}
+:root[data-look="light"] .lead{color:var(--quiet)}
+.fine{font-size:15px;line-height:23px;color:var(--small)}
+.cta{display:flex;flex-wrap:wrap;gap:14px}
+.txt p{font-size:18px;line-height:28px;color:var(--quiet);max-width:580px}
+:root[data-look="light"] .txt p{margin-top:10px}
+:root[data-look="dark"] .txt p{margin-top:18px;font-size:19px;line-height:30px}
+.note{font-size:15px;line-height:23px;color:var(--quiet)}
+.note .n{display:inline-block;font-family:var(--mono);font-size:14px;line-height:22px;color:#14211D;background:#FFE36E;padding:0 7px}
+.note p{margin:8px 0 6px}
+:root[data-look="dark"] .note .n{display:none}
+:root[data-look="dark"] .note p{margin:0 0 4px}
+:root[data-look="dark"] .hero .note{display:none}
+.hero .note>div+div{margin-top:32px}
+.card{background:var(--panel);border:1px solid var(--rule);border-radius:var(--r)}
+.src-n{font-family:var(--mono);font-size:.93em;color:var(--text)}
+:root[data-look="dark"] .src-n{font-family:var(--sans);font-size:1em;font-weight:600}
+.dash{border:1px dashed var(--small);border-radius:var(--r-btn)}
+:root[data-look="dark"] .dash{border-radius:var(--r)}
+
+/* chats: a transcript in light, two windows in dark */
+.who{color:var(--small)}
+:root[data-look="light"] .chat{display:grid;grid-template-columns:128px minmax(0,1fr);padding:20px 0;border-bottom:1px solid var(--rule);font-size:18px;line-height:29px}
+:root[data-look="light"] .c1{border-top:1px solid var(--rule)}
+.chat h3{font-size:16px;line-height:29px;font-weight:600}
+:root[data-look="dark"] .chat{background:var(--panel);border:1px solid var(--rule);border-radius:var(--r)}
+:root[data-look="dark"] .chat h3{padding:12px 22px;border-bottom:1px solid var(--rule);font-size:15px;line-height:22px;color:var(--quiet)}
+:root[data-look="dark"] .chat-b{padding:20px 22px 22px}
+:root[data-look="dark"] .who{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+:root[data-look="dark"] .msg{position:relative;width:fit-content;max-width:100%;margin-left:auto;background:var(--bubble);border-radius:12px;padding:12px 20px;font-size:18px;line-height:28px}
+:root[data-look="dark"] .turn{position:relative}
+:root[data-look="dark"] .turn+.turn{margin-top:20px}
+:root[data-look="dark"] .c1 .msg{margin-left:120px;padding:14px 20px}
+:root[data-look="dark"] .ai .msg{width:auto;margin:0 90px 0 8px;background:var(--bg);border:1px solid var(--amber);padding:14px 20px;font-size:20px;line-height:30px}
+
+/* recording */
+.rec{position:relative;display:flex;overflow:hidden;min-height:520px}
+.side{flex:none;width:228px;background:var(--panel-2);border-right:1px solid var(--rule-in);padding:22px 18px;font-size:15px;line-height:22px;color:var(--small)}
+.side b{display:block;font-weight:600;font-size:17px;color:var(--text);margin-bottom:22px}
+.side span{display:block;padding:9px 12px;border-radius:6px}
+.side .on{background:var(--panel);color:var(--text);font-weight:500}
+:root[data-look="dark"] .side{display:none}
+.shot{flex:1;min-width:0;display:flex;flex-direction:column;padding:36px 56px}
+.shot .q{align-self:flex-end;max-width:440px;background:var(--bubble);border-radius:var(--r);padding:12px 18px}
+.shot .a{margin-top:26px;font-size:20px;line-height:30px}
+.shot .s{margin-top:10px;font-size:14px;line-height:22px;color:var(--quiet)}
+.shot .f{margin-top:auto;border:1px solid var(--rule-field);border-radius:8px;padding:13px 18px;color:var(--small)}
+:root[data-look="dark"] .shot{padding:36px 44px}
+:root[data-look="dark"] .shot .f{border-radius:28px;padding:14px 24px}
+.play{position:absolute;left:0;right:0;top:262px;text-align:center}
+.play i{display:block;width:80px;height:80px;border-radius:50%;background:var(--btn)}
+.play svg{display:block;position:relative;left:29px;top:25px;fill:var(--btn-text)}
+:root[data-look="dark"] .play i{background:var(--text)}
+.play span{display:inline-block;background:var(--panel);padding:5px 12px;font-size:15px;line-height:22px}
+:root[data-look="dark"] .play span{background:var(--bg)}
+
+/* replay: without scripts, or with reduced motion, only the finished chat and the line show */
+.rp-go{display:none;width:80px;height:80px;margin:0 auto 12px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
+.js .rp-go{display:block}
+.rp-go:focus-visible{border-radius:50%}
+.rec:focus-visible{border-radius:var(--r)}
+.rp-view{display:flex;flex-direction:column}
+.rp-at{display:none;margin-bottom:14px;font-size:14px;line-height:22px;color:var(--small)}
+:root[data-look="dark"] .rec[data-state="playing"] .rp-at{display:block}
+.rec .rp-off{visibility:hidden}
+.rec[data-state="playing"] .play,.rec[data-state="done"] .play{display:none}
+.play{padding:0 16px}
+.rp-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 16px;margin-top:auto;font-size:15px;line-height:22px;color:var(--quiet)}
+.rp-foot:empty{display:none}
+.shot .rp-foot:not(:empty)+.f{margin-top:10px}
+.rp-again{height:44px;padding:0 4px;border:0;background:none;text-decoration:underline;text-underline-offset:3px;font-weight:500;cursor:pointer}
+.rec[data-state="playing"] .rp-again{visibility:hidden}
+.shot .f.rp-typing{color:var(--text)}
+.rp-typing::after{content:"";display:inline-block;width:2px;height:1.1em;margin-left:2px;vertical-align:-.2em;background:var(--text)}
+@media (prefers-reduced-motion:reduce){.js .rp-go{display:none}}
+
+/* memory suggestion */
+.sug{padding:26px 28px}
+.sug h3{font-size:16px;line-height:24px;font-weight:600;color:var(--small)}
+.sug .what{margin:10px 0 22px;font-size:22px;line-height:33px}
+.sug .row{display:flex;gap:12px;align-items:center;min-height:48px}
+.sug .btn{flex:1 1 0;height:48px;line-height:46px;font-size:17px;padding:0 16px}
+:root[data-look="dark"] .sug .btn{font-size:17px;padding:0 16px}
+:root[data-look="dark"] .sug .btn.yes{background:var(--text);border-color:var(--text)}
+.sug .said{flex:1;color:var(--quiet)}
+.sug .again{border:0;background:none;padding:0 4px;height:44px;text-decoration:underline;text-underline-offset:3px;font-weight:500;cursor:pointer}
+.sug[data-state="ask"] .after,.sug:not([data-state="ask"]) .ask{display:none}
+.sug[data-state="no"] .what{color:var(--small);text-decoration:line-through;text-decoration-thickness:1px}
+:root[data-look] .sug[data-state="no"] .hl{background:none;color:inherit;font-weight:inherit}
+
+/* sources */
+.pair{display:grid}
+.ans-q{color:var(--small)}
+.ans-a{font-family:var(--head)}
+.ans-s{color:var(--quiet)}
+.file h3{font-family:var(--mono);font-weight:400;font-size:14px;line-height:22px}
+.file p+p{margin-top:8px}
+.file p{font-size:16px;line-height:26px;color:var(--small)}
+.file p.used{color:var(--text)}
+:root[data-look="light"] .pair{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);column-gap:24px}
+:root[data-look="light"] .ans{border-top:1px solid var(--rule);padding-top:18px}
+:root[data-look="light"] .ans-a{font-size:26px;line-height:38px;margin:10px 0}
+:root[data-look="light"] .ans-s{font-size:15px}
+:root[data-look="light"] .file{background:var(--panel);border:1px solid var(--rule);border-radius:4px;padding:18px 22px 22px}
+:root[data-look="light"] .file h3{padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid var(--rule-in)}
+:root[data-look="dark"] .pair{background:var(--panel);border:1px solid var(--rule);border-radius:var(--r);padding:26px 28px 28px}
+:root[data-look="dark"] .ans-q{font-size:18px;line-height:28px}
+:root[data-look="dark"] .ans-a{font-size:52px;line-height:60px;font-weight:700;letter-spacing:-.8px;margin:12px 0 20px}
+:root[data-look="dark"] .ans-s{border-top:1px solid var(--rule);padding-top:18px;font-size:16px;line-height:24px}
+:root[data-look="dark"] .file{margin-top:16px;background:var(--bg);border-radius:8px;padding:18px 20px 20px}
+:root[data-look="dark"] .file h3{font-family:var(--sans);font-weight:600;font-size:15px;color:var(--quiet);margin-bottom:8px}
+
+/* models */
+.names{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.names label{position:relative;display:flex;align-items:center;gap:12px;min-height:52px;cursor:pointer}
+.names input{appearance:none;-webkit-appearance:none;flex:none;width:18px;height:18px;margin:0;border:1.5px solid var(--radio);border-radius:50%;background:transparent;cursor:pointer}
+.names input:checked{border:2px solid var(--btn);background:radial-gradient(circle,var(--btn) 4px,transparent 4.6px)}
+:root[data-look="dark"] .names input:checked{border-color:var(--text);background:radial-gradient(circle,var(--text) 4px,transparent 4.6px)}
+.names input:checked+span{font-weight:600}
+:root[data-look="light"] .names{column-gap:32px;border-top:1px solid var(--rule)}
+:root[data-look="light"] .names label{border-bottom:1px solid var(--rule)}
+:root[data-look="dark"] .names{gap:4px;background:var(--panel);border:1px solid var(--rule);border-radius:var(--r);padding:14px;font-size:18px}
+:root[data-look="dark"] .names label{padding:0 18px;border-radius:8px}
+:root[data-look="dark"] .names label:hover,:root[data-look="dark"] .names label:has(:checked){background:var(--panel-2)}
+.vis>.fine{margin-top:14px}
+
+/* how it works */
+.round{position:relative}
+.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));column-gap:44px}
+.flow li{position:relative}
+.flow h3{font-family:var(--head);font-size:21px;line-height:29px;font-weight:600}
+.flow p{margin-top:6px;color:var(--quiet)}
+.flow li:not(:last-child)::after{content:"";position:absolute;background:var(--text);-webkit-mask:var(--arrow) center/contain no-repeat;mask:var(--arrow) center/contain no-repeat;--arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 24'%3E%3Cpath d='M1 12H25M18 5l8 7-8 7' fill='none' stroke='%23000' stroke-width='2'/%3E%3C/svg%3E");width:28px;height:24px;right:-36px;top:2px}
+:root[data-look="light"] .loop{display:none}
+:root[data-look="dark"] .flow{column-gap:40px}
+:root[data-look="dark"] .round{padding-bottom:78px}
+:root[data-look="dark"] .flow li{background:var(--panel);border:1px solid var(--rule);border-radius:var(--r);padding:18px}
+:root[data-look="dark"] .flow h3{font-size:22px;line-height:28px}
+:root[data-look="dark"] .flow p{font-size:16px;line-height:23px}
+:root[data-look="dark"] .flow li:not(:last-child)::after{right:-35px;top:58px}
+.loop{position:absolute;bottom:12px;height:66px;left:calc((100% - 120px)*.375 + 40px);right:calc((100% - 120px)*.125);border:3px solid var(--amber);border-top:0;border-radius:0 0 26px 26px;text-align:center}
+.loop::before{content:"";position:absolute;left:-9.5px;top:1px;width:13px;height:13px;border:solid var(--amber);border-width:3px 0 0 3px;transform:rotate(45deg);transform-origin:center}
+.loop span{position:absolute;left:50%;bottom:-14px;transform:translateX(-50%);background:var(--bg);padding:0 14px;font-size:16px;line-height:24px;white-space:nowrap}
+
+/* the code */
+.rows{border-top:1px solid var(--rule);margin:30px 0}
+.rows>div{display:grid;grid-template-columns:128px minmax(0,1fr) 236px;column-gap:28px;padding:17px 0;border-bottom:1px solid var(--rule)}
+.rows dt{font-weight:600}
+.rows .is{color:var(--quiet);max-width:600px}
+.rows .path{line-height:27px}
+
+.own .dash{padding:24px 26px;font-size:18px;line-height:29px;color:var(--quiet)}
+.own .by{margin-top:16px}
+.own .story{font-size:18px;line-height:29px;color:var(--quiet);max-width:580px}
+.foot{border-top:1px solid var(--rule);font-size:15px;line-height:24px;color:var(--small)}
+.foot .wrap{display:flex;justify-content:space-between;align-items:center;padding-top:16px;padding-bottom:24px}
+.foot a{color:var(--quiet);line-height:44px}
+.after a{line-height:44px;font-weight:500}
+
+/* amber line, dark only */
+.spine,.stub,.dot,.tail{display:none}
+:root[data-look="dark"] .spine{display:block;position:absolute;left:0;top:190px;bottom:70px;width:3px;background:var(--amber)}
+:root[data-look="dark"] .stub{display:block;position:absolute;pointer-events:none}
+:root[data-look="dark"] .stub.a{left:-95px;top:50%;width:260px;height:120px;border:solid var(--amber);border-width:3px 0 0 3px;border-top-left-radius:26px}
+:root[data-look="dark"] .stub.b{right:calc(100% - 9px);top:50%;margin-top:-1px;height:3px;width:calc(103px + (min(1120px,100vw - 80px) - 72px)*.3512);background:var(--amber)}
+:root[data-look="dark"] .dot{display:block;position:absolute;left:-79px;top:114px;width:17px;height:17px;border-radius:50%;border:3px solid var(--amber);background:var(--bg)}
+:root[data-look="dark"] .tail{display:block;position:absolute;left:-72px;bottom:31px;width:80px;height:80px;border:solid var(--amber);border-width:0 0 3px 3px;border-bottom-left-radius:26px}
+.thread{position:relative}
+.go{position:relative}
+@supports (overflow:clip){
+  :root[data-look="dark"] .spine{top:0}
+  :root[data-look="dark"] .scene{overflow:clip}
+  :root[data-look="dark"] .turn.first::before{content:"";position:absolute;left:-95px;width:3px;bottom:calc(50% - 26px);height:1200px;background:var(--bg)}
+}
+
+/* ---------- light layout: a text column and a ruled margin ---------- */
+@media (min-width:921px){
+  :root[data-look="light"] .hero,:root[data-look="light"] .sec:not(.wide){display:grid;grid-template-columns:minmax(0,1fr) 264px}
+  :root[data-look="light"] .note{grid-column:2;border-left:1px solid var(--rule);padding:60px 0 40px 28px}
+  :root[data-look="light"] .hero{grid-template-rows:auto auto auto 1fr}
+  :root[data-look="light"] .hero>:not(.note){grid-column:1;margin-right:64px}
+  :root[data-look="light"] .hero .note{grid-row:1/span 4;padding:58px 0 40px 28px}
+  :root[data-look="light"] .hero h1{padding-top:48px}
+  :root[data-look="light"] .hero .lead{margin-top:28px}
+  :root[data-look="light"] .hero .cta{margin-top:32px}
+  :root[data-look="light"] .hero .fine{margin-top:18px;padding-bottom:40px}
+  :root[data-look="light"] .sec:not(.wide){grid-template-rows:auto 1fr}
+  :root[data-look="light"] .sec:not(.wide) .txt{grid-area:1/1;padding:48px 64px 0 0}
+  :root[data-look="light"] .sec:not(.wide) .vis{grid-area:2/1;padding:28px 64px 48px 0}
+  :root[data-look="light"] .sec:not(.wide) .note{grid-area:1/2/3/3}
+  :root[data-look="light"] .ruled{border-top:1px solid var(--rule);padding:72px 0 80px}
+  :root[data-look="light"] .ruled.own{padding:0}
+  :root[data-look="light"] .own .txt{padding-top:72px!important}
+  :root[data-look="light"] .own .note{padding-top:84px}
+  :root[data-look="light"] .how h2{margin-bottom:36px}
+}
+:root[data-look="light"] .end h2{max-width:820px;margin-bottom:30px;font-size:52px;line-height:64px;letter-spacing:-1.6px}
+:root[data-look="light"] .end{padding-bottom:0!important}
+.after{padding:14px 0 80px}
+
+/* ---------- dark layout: text beside the picture, hung on the amber line ---------- */
+@media (min-width:921px){
+  :root[data-look="dark"] .hero{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:56px;padding-bottom:72px}
+  :root[data-look="dark"] .hero h1{grid-area:1/1/2/3;padding:40px 0 36px}
+  :root[data-look="dark"] .hero .lead{grid-area:2/1;align-self:end}
+  :root[data-look="dark"] .hero .fine{grid-area:3/1;margin-top:10px}
+  :root[data-look="dark"] .hero .cta{grid-area:2/2/4/3;align-self:center}
+  :root[data-look="dark"] .sec{position:relative;margin-left:72px;padding-top:96px;display:grid;grid-template-columns:minmax(0,392fr) minmax(0,600fr);column-gap:56px;grid-template-rows:auto 1fr}
+  :root[data-look="dark"] .sec.wide{display:block}
+  :root[data-look="dark"] .sec .txt{grid-area:1/1}
+  :root[data-look="dark"] .sec .vis{grid-area:1/2/3/3}
+  :root[data-look="dark"] .sec .note{grid-area:2/1;margin-top:20px}
+  :root[data-look="dark"] .sec.scene{margin-left:0;padding-top:0;column-gap:0;row-gap:34px;grid-template-columns:72px minmax(0,368fr) minmax(0,232fr) minmax(0,448fr);grid-template-rows:auto auto}
+  :root[data-look="dark"] .scene .vis{display:contents}
+  :root[data-look="dark"] .scene .c1{grid-area:1/2/2/4}
+  :root[data-look="dark"] .scene .txt{grid-area:1/4;padding-left:40px}
+  :root[data-look="dark"] .scene .c2{grid-area:2/3/3/5}
+  :root[data-look="dark"] .scene .note{grid-area:2/2;align-self:start;margin:0;padding:12px 28px 0 0}
+  :root[data-look="dark"] .sec.film{padding-top:72px}
+  :root[data-look="dark"] .how h2{margin-bottom:36px}
+  :root[data-look="dark"] .sec.end{padding-top:120px}
+}
+:root[data-look="dark"] .end h2{max-width:900px;margin-bottom:34px;font-size:clamp(52px,6vw,72px);line-height:1.03;letter-spacing:-.022em}
+:root[data-look="dark"] .end .btn{height:66px;line-height:64px;font-size:21px;padding:0 40px}
+:root[data-look="dark"] .after{margin-left:72px;padding:22px 0 80px}
+
+/* ---------- one column, for tablets and phones ---------- */
+@media (max-width:920px){
+  .side{display:none}
+  .shot{padding:24px!important}
+  .rec[data-state="playing"] .rp-at{display:block}
+  :root[data-look="light"] .hero,:root[data-look="light"] .thread{max-width:720px}
+  :root[data-look="light"] .hero h1{padding-top:28px;font-size:clamp(38px,11.2vw,60px);line-height:1.22;letter-spacing:-.026em}
+  :root[data-look="dark"] .hero h1{padding-top:28px;font-size:clamp(40px,12vw,72px);line-height:1.05;letter-spacing:-.018em}
+  .fn{top:2px}
+  .hero .lead{margin-top:26px}
+  .hero .cta{margin-top:30px}
+  .hero .fine{margin-top:18px}
+  .hero .note{padding-top:28px}
+  :root[data-look="light"] h2{font-size:30px;line-height:36px}
+  :root[data-look="dark"] h2{font-size:33px;line-height:37px}
+  :root[data-look="light"] .sec{padding-top:64px}
+  :root[data-look="light"] .ruled{margin-top:64px;border-top:1px solid var(--rule);padding-top:56px}
+  .sec .vis{margin-top:24px}
+  .sec .note{margin-top:20px}
+  :root[data-look="dark"] .hero{padding-bottom:56px}
+  :root[data-look="dark"] .sec{position:relative;margin-left:28px;padding-top:64px}
+  :root[data-look="dark"] .sec.scene{margin-left:0;padding:0 0 0 28px}
+  :root[data-look="dark"] .chat+.chat{margin-top:20px}
+  :root[data-look="dark"] .c1 .msg,:root[data-look="dark"] .ai .msg{margin:0 0 0 16px}
+  :root[data-look="dark"] .dot{left:-35px;top:74px}
+  :root[data-look="dark"] .stub.a{left:-51px;width:90px}
+  :root[data-look="dark"] .stub.b{right:auto;left:-51px;width:80px}
+  :root[data-look="dark"] .turn.first::before{left:-51px}
+  :root[data-look="dark"] .tail{left:-28px;width:40px}
+  :root[data-look="dark"] .after{margin-left:28px}
+  .how h2{margin-bottom:28px}
+  .flow{grid-template-columns:minmax(0,1fr);row-gap:48px}
+  :root[data-look="dark"] .round{padding-bottom:0}
+  .loop{display:none}
+  .flow li:not(:last-child)::after,:root[data-look="dark"] .flow li:not(:last-child)::after{transform:rotate(90deg);right:auto;left:18px;top:auto;bottom:-36px}
+  :root[data-look="light"] .flow li:not(:last-child)::after{left:-2px}
+  .rows>div{grid-template-columns:minmax(0,1fr);row-gap:4px}
+  .rows .path{line-height:32px}
+  :root[data-look="light"] .end h2{font-size:clamp(34px,9vw,48px);line-height:1.2;letter-spacing:-.025em}
+  :root[data-look="dark"] .end h2{font-size:clamp(36px,9.4vw,56px);line-height:1.1}
+}
+@media (max-width:640px){
+  html{scroll-padding-top:72px}
+  .wrap{padding-left:20px;padding-right:20px}
+  .bar{height:60px}
+  .bar nav{display:none}
+  .look{margin:0 14px 0 0}
+  .look button{width:44px;padding:0;justify-content:center}
+  .look button span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .lead{font-size:18px;line-height:28px}
+  .hero .cta .btn{flex:1 0 100%}
+  :root[data-look="light"] .chat{grid-template-columns:minmax(0,1fr);row-gap:4px}
+  :root[data-look="light"] .pair{grid-template-columns:minmax(0,1fr);row-gap:20px}
+  .names{grid-template-columns:minmax(0,1fr)}
+  .rec{min-height:500px}
+  .play{top:236px}
+  .shot{padding:18px 16px!important}
+  .sug{padding:22px 20px}
+  .sug .what{font-size:20px;line-height:30px}
+  :root[data-look="dark"] .pair{padding:22px 20px}
+  .foot .wrap{display:block}
+}
+
+/* ---------- movement: short, and only if the visitor's device allows it ---------- */
+@media (prefers-reduced-motion:no-preference){
+  html{scroll-behavior:smooth}
+  .btn,.look button,.names label{transition:background-color .15s,color .15s,border-color .15s}
+  :root[data-look="light"] .hl{animation:sweep .7s .12s cubic-bezier(.3,.6,.2,1) backwards}
+  :root[data-look="dark"] .stub.a{animation:draw-l .5s .15s ease-out backwards}
+  :root[data-look="dark"] .stub.b{animation:draw-r .5s .55s ease-out backwards}
+  ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
+  ::view-transition-new(root){animation:reveal .6s cubic-bezier(.3,.7,.2,1) both}
+}
+@keyframes sweep{from{background-size:0 100%}}
+@keyframes draw-l{from{clip-path:inset(0 0 0 100%)}to{clip-path:inset(0)}}
+@keyframes draw-r{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
+@keyframes reveal{from{clip-path:circle(0 at var(--x,90%) var(--y,36px))}to{clip-path:circle(150vmax at var(--x,90%) var(--y,36px))}}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="#top">Eidetic</a>
+    <nav aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#code">Code</a>
+    </nav>
+    <div class="look" role="group" aria-label="Light or dark">
+      <button type="button" data-set="light" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="3.4"/><path d="M9 1.2v1.6M9 15.2v1.6M1.2 9h1.6M15.2 9h1.6M3.5 3.5l1.1 1.1M13.4 13.4l1.1 1.1M14.5 3.5l-1.1 1.1M4.6 13.4l-1.1 1.1"/></svg><span>Light</span></button>
+      <button type="button" data-set="dark" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M15.4 11.1A6.8 6.8 0 0 1 6.9 2.6a6.8 6.8 0 1 0 8.5 8.5Z"/></svg><span>Dark</span></button>
+    </div>
+    <a class="in" href="/demo/">Sign in</a>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="hero" data-part>
+    <h1>An AI chat that <span class="hl">remembers you</span>,<a class="fn" href="#note-1" aria-label="Note 1">1</a> and <span class="hl">shows where its answers come from</span>.<a class="fn" href="#note-2" aria-label="Note 2">2</a></h1>
+    <p class="lead">Tell Eidetic something once and it’s there in your next chat. Give it your files, and its answers show which ones it used.</p>
+    <div class="cta">
+      <a class="btn" href="/demo/">Try the demo</a>
+      <a class="btn line" href="https://github.com/ymr-gif/eidetic" target="_blank" rel="noopener">See the code</a>
+    </div>
+    <p class="fine">Your demo is private, and it’s cleared after about two hours without activity.</p>
+    <aside class="note" aria-label="Notes 1 and 2">
+      <div id="note-1">
+        <span class="n">1</span>
+        <p>What it remembers stays yours. You can read it, change it, or export it.</p>
+        <a class="path" href="https://github.com/ymr-gif/eidetic/blob/main/backend/api/memory.py" target="_blank" rel="noopener">backend/api/memory.py</a>
+      </div>
+      <div id="note-2">
+        <span class="n">2</span>
+        <p>When an answer uses your files, their names sit right under it.</p>
+        <a class="path" href="https://github.com/ymr-gif/eidetic/blob/main/backend/api/chat/stream.py" target="_blank" rel="noopener">backend/api/chat/stream.py</a>
+      </div>
+    </aside>
+  </section>
+
+  <div class="thread">
+    <div class="spine" aria-hidden="true"></div>
+
+    <section class="sec scene" data-part>
+      <div class="txt">
+        <h2>It remembers between chats</h2>
+        <p>Say it once. A new chat starts with what you told it before.</p>
+      </div>
+      <div class="vis chats">
+        <div class="chat c1">
+          <h3>First chat</h3>
+          <div class="chat-b">
+            <div class="turn first"><span class="stub a" aria-hidden="true"></span><p class="msg"><span class="who">You: </span>Please remember this about me: my test tortoise is called <span class="hl kept">Pimlott-63</span> and it only eats yellow melons.</p></div>
+          </div>
+        </div>
+        <div class="chat c2">
+          <h3>A new chat</h3>
+          <div class="chat-b">
+            <div class="turn"><p class="msg"><span class="who">You: </span>What is my test tortoise called?</p></div>
+            <div class="turn ai"><span class="stub b" aria-hidden="true"></span><p class="msg"><span class="who">Eidetic: </span>Your test tortoise is called <span class="hl kept">Pimlott-63</span>.</p></div>
+          </div>
+        </div>
+      </div>
+      <aside class="note" aria-label="Note 3">
+        <span class="n">3</span>
+        <p>These examples come from Eidetic’s own tests, with made-up data. Some wording is shortened.</p>
+      </aside>
+    </section>
+
+    <section class="sec wide film" aria-label="Replay" data-part>
+      <div class="card rec" data-state="idle" tabindex="-1" role="group" aria-label="Replay">
+        <div class="side" aria-hidden="true"><b>Eidetic</b><span class="on">Kite club questions</span><span>A new chat</span><span>First chat</span></div>
+        <div class="shot">
+          <div class="rp-view" aria-hidden="true">
+            <div class="rp-at"></div>
+            <div class="q">how many metres does the kite Quillfeather measure</div>
+            <div class="a"><span class="hl">7.3&nbsp;metres</span></div>
+            <div class="s">1 source: <span class="src-n">kite-club.md</span></div>
+          </div>
+          <div class="rp-foot"></div>
+          <div class="f" aria-hidden="true">Ask about your files, or anything else</div>
+        </div>
+        <div class="vh">
+          <p>First chat. You: Please remember this about me: my test tortoise is called Pimlott-63 and it only eats yellow melons.</p>
+          <p>A new chat. You: What is my test tortoise called? Eidetic: Your test tortoise is called Pimlott-63.</p>
+          <p>Kite club questions. You: how many metres does the kite Quillfeather measure. Eidetic: 7.3 metres. 1 source: kite-club.md</p>
+        </div>
+        <div class="play"><button class="rp-go" type="button" aria-label="Play the replay"><i aria-hidden="true"><svg width="26" height="30" viewBox="0 0 26 30"><path d="M2 2 24 15 2 28Z"/></svg></i></button><span class="rp-line">A replay of a real test, with made-up data.</span></div>
+      </div>
+    </section>
+
+    <section class="sec" data-part>
+      <span class="dot" aria-hidden="true"></span>
+      <div class="txt">
+        <h2>You can check what it keeps</h2>
+        <p>It notes some things as you chat, and asks about others. You can read, change or export its memory.</p>
+      </div>
+      <div class="vis">
+        <div class="card sug" data-state="ask">
+          <h3>Memory suggestion</h3>
+          <p class="what">The test tortoise is called <span class="hl kept">Pimlott-63</span> and only eats yellow melons.</p>
+          <div class="row ask">
+            <button class="btn yes" type="button" data-do="yes">Accept</button>
+            <button class="btn line" type="button" data-do="no">Dismiss</button>
+          </div>
+          <div class="row after"><p class="said" role="status"></p><button class="again" type="button" data-do="ask">Show it again</button></div>
+        </div>
+      </div>
+      <aside class="note" aria-label="Note 4">
+        <span class="n">4</span>
+        <p>The model suggests it with a tool call. Say yes and it is saved.</p>
+        <a class="path" href="https://github.com/ymr-gif/eidetic/blob/main/backend/llm/tools/builtin/memory_tools.py" target="_blank" rel="noopener">backend/llm/tools/<wbr>builtin/memory_tools.py</a>
+      </aside>
+    </section>
+
+    <section class="sec" data-part>
+      <span class="dot" aria-hidden="true"></span>
+      <div class="txt">
+        <h2>It shows its sources</h2>
+        <p>Add a PDF, a Word file, a spreadsheet or plain notes. The answer names the file it came from.</p>
+      </div>
+      <div class="vis">
+        <div class="pair">
+          <div class="ans">
+            <p class="ans-q">how many metres does the kite Quillfeather measure</p>
+            <p class="ans-a"><span class="hl">7.3&nbsp;metres</span></p>
+            <p class="ans-s">1 source: <span class="src-n">kite-club.md</span></p>
+          </div>
+          <div class="file">
+            <h3>kite-club.md</h3>
+            <p>The club meets on the second Thursday of each month at Tallow Pier.</p>
+            <p class="used">The club’s largest kite is named Quillfeather and measures <span class="hl">7.3&nbsp;metres</span>.</p>
+            <p>The treasurer is a fictional person named Odo Vantreek.</p>
+          </div>
+        </div>
+      </div>
+      <aside class="note" aria-label="Note 5">
+        <span class="n">5</span>
+        <p>This is the part that searches your files.</p>
+        <a class="path" href="https://github.com/ymr-gif/eidetic/blob/main/backend/llm/retriever/main.py" target="_blank" rel="noopener">backend/llm/retriever/main.py</a>
+      </aside>
+    </section>
+
+    <section class="sec" data-part>
+      <span class="dot" aria-hidden="true"></span>
+      <div class="txt">
+        <h2>You choose who answers</h2>
+        <p>Let Eidetic pick the AI model, choose one yourself, or ask up to four at once and read them side by side.</p>
+      </div>
+      <div class="vis">
+        <fieldset>
+          <legend class="vh">The model list</legend>
+          <div class="names">
+            <label><input type="radio" name="model" checked><span>Let Eidetic pick</span></label>
+            <label><input type="radio" name="model"><span>GLM 5.3 Flash</span></label>
+            <label><input type="radio" name="model"><span>Inkling 2 Mini</span></label>
+            <label><input type="radio" name="model"><span>Laguna XS 2.1</span></label>
+            <label><input type="radio" name="model"><span>Nemotron 3.5 Super VL</span></label>
+            <label><input type="radio" name="model"><span>Qwen4 35B</span></label>
+          </div>
+        </fieldset>
+        <p class="fine">Five of the seven models that answered on December 28, 2026.</p>
+      </div>
+      <aside class="note" aria-label="Note 6">
+        <span class="n">6</span>
+        <p>If one model fails, another takes over.</p>
+        <a class="path" href="https://github.com/ymr-gif/eidetic/blob/main/backend/llm/service/stream.py" target="_blank" rel="noopener">backend/llm/service/stream.py</a>
+      </aside>
+    </section>
+
+    <section class="sec wide ruled how" id="how" data-part>
+      <span class="dot" aria-hidden="true"></span>
+      <h2>What happens when you ask</h2>
+      <div class="round">
+      <ol class="flow">
+        <li><h3>You ask</h3><p>A question, a file or a picture.</p></li>
+        <li><h3><span class="hl">It looks things up</span></h3><p>In its memory of you, your files, and the links between them.</p></li>
+        <li><h3>A model answers</h3><p>The one you chose, or the one Eidetic picks for you.</p></li>
+        <li><h3><span class="hl">It keeps what’s new</span></h3><p>So your next chat starts from there.</p></li>
+      </ol>
+      <div class="loop" aria-hidden="true"><span>There for the next chat</span></div>
+      </div>
+    </section>
+
+    <section class="sec ruled own" data-part>
+      <span class="dot" aria-hidden="true"></span>
+      <div class="txt"><h2>My part</h2></div>
+      <div class="vis">
+        <p class="story">I treat Eidetic as if people will trust it with private things. AI coding sessions write the code and the tests. I set the goals, the rules and what goes live, and I check what comes out. An update is tried on a separate copy first, then goes live with a database backup and a written way back. I also had it tested the way an attacker would, and a few of the faults that turned up are below.</p>
+        <p class="by"><a href="https://github.com/ymr-gif" target="_blank" rel="noopener">ymr-gif</a></p>
+      </div>
+      <aside class="note" aria-label="Note 7">
+        <span class="n">7</span>
+        <p>You can follow the work in the project’s history.</p>
+        <a href="https://github.com/ymr-gif/eidetic/commits/main" target="_blank" rel="noopener">See the history</a>
+      </aside>
+    </section>
+
+    <section class="sec wide ruled found" data-part>
+      <span class="dot" aria-hidden="true"></span>
+      <div class="txt"><h2>What I found and fixed</h2></div>
+      <dl class="rows">
+        <div><dt>Saved answers</dt><dd class="is">Two people asking the same thing could get the same saved answer, private facts included, as a test with made-up accounts showed. Each saved answer now belongs to one account, and answers that used anything personal are not saved.</dd></div>
+        <div><dt>Web pages</dt><dd class="is">Adding a page by its web address could be used to reach private addresses behind the server, found by trying it on a separate copy. Now only public addresses are opened, and every redirect is checked again.</dd></div>
+        <div><dt>Uploads</dt><dd class="is">A very small Word file could unpack into enough data to use up the memory, found with a made-up file on a separate copy. Now the unpacked size is checked first, and documents are read by a separate program that can be stopped.</dd></div>
+      </dl>
+      <p class="fine">I ran these checks with the AI sessions. Nobody from outside has tested Eidetic yet.</p>
+    </section>
+
+    <section class="sec wide ruled code" id="code" data-part>
+      <span class="dot" aria-hidden="true"></span>
+      <div class="txt">
+        <h2>Read the code</h2>
+        <p>Python and FastAPI run the back, React runs the front, and PostgreSQL, Redis and Neo4j hold the data. Each line below links to the file that does it.</p>
+      </div>
+      <dl class="rows">
+        <div><dt>Search</dt><dd class="is">It searches twice, by meaning and by exact words, then merges the two rankings into one.</dd><dd><a class="path" href="https://github.com/ymr-gif/eidetic/blob/main/backend/llm/retriever/fusion.py" target="_blank" rel="noopener">llm/retriever/fusion.py</a></dd></div>
+        <div><dt>Models</dt><dd class="is">After five failures in a row a model rests for 90 seconds, and another one answers.</dd><dd><a class="path" href="https://github.com/ymr-gif/eidetic/blob/main/backend/llm/circuit_breaker.py" target="_blank" rel="noopener">llm/circuit_breaker.py</a></dd></div>
+        <div><dt>Files</dt><dd class="is">Files are read in the background. If that fails, it tries again after 5, 30 and 120 seconds.</dd><dd><a class="path" href="https://github.com/ymr-gif/eidetic/blob/main/backend/services/arq_worker.py" target="_blank" rel="noopener">services/arq_worker.py</a></dd></div>
+        <div><dt>Demo</dt><dd class="is">Every demo sign-in gets its own account, and idle ones are deleted with everything in them.</dd><dd><a class="path" href="https://github.com/ymr-gif/eidetic/blob/main/backend/services/demo.py" target="_blank" rel="noopener">services/demo.py</a></dd></div>
+        <div><dt>Tests</dt><dd class="is">Every pull request runs the tests, some of them against a real PostgreSQL, Redis and Neo4j.</dd><dd><a class="path" href="https://github.com/ymr-gif/eidetic/blob/main/.github/workflows/ci.yml" target="_blank" rel="noopener">.github/workflows/ci.yml</a></dd></div>
+        <div><dt>License</dt><dd class="is">Open source. Free to use and change, under the MIT license.</dd><dd><a class="path" href="https://github.com/ymr-gif/eidetic/blob/main/LICENSE" target="_blank" rel="noopener">LICENSE</a></dd></div>
+      </dl>
+      <a class="btn line strong" href="https://github.com/ymr-gif/eidetic" target="_blank" rel="noopener">Open it on GitHub</a>
+    </section>
+
+    <section class="sec wide ruled end" id="demo" data-part>
+      <h2>Ask it something, then open a new chat and <span class="hl">ask again</span>.</h2>
+      <div class="go">
+        <span class="tail" aria-hidden="true"></span>
+        <a class="btn" href="/demo/" style="position:relative">Try the demo</a>
+      </div>
+    </section>
+  </div>
+
+  <div class="after">
+    <p>Have an account? <a href="/demo/">Sign in</a></p>
+    <p class="fine">It runs on a home server, so now and then it’s offline.</p>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <div>Eidetic, made by <a href="https://github.com/ymr-gif" target="_blank" rel="noopener">ymr-gif</a></div>
+    <div><a href="https://github.com/ymr-gif/eidetic" target="_blank" rel="noopener">Code on GitHub</a></div>
+  </div>
+</footer>
+
+<script src="/main/page.js"></script>
+<script src="/main/replay.js"></script>
+</body>
+</html>

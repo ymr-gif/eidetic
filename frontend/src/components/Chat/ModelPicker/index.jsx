@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import Dialog from '../../ui/Dialog.jsx'
 import s, { NOMINAL, FG3, FG4, AMBER, ALERT, LINE, LINE2, PANEL } from '../../../lib/chatStyles.js'
 import { toModelCards, matchesModel, checkLine } from '../../../lib/modelList.js'
 
@@ -31,29 +32,11 @@ function ModelCard({ m, picked, onPick }) {
 
 export default function ModelPicker({ open, onClose, catalog, currentId, onPick }) {
   const [text, setText] = useState('')
-  const boxRef = useRef(null)
-  const backTo = useRef(null)
 
   useEffect(() => {
     if (!open) return
     setText('')
     catalog.refresh()
-    backTo.current = document.activeElement
-    boxRef.current?.querySelector('[data-model="auto"]')?.focus()
-    function onKey(e) {
-      if (e.key === 'Escape') { onClose(); return }
-      if (e.key !== 'Tab' || !boxRef.current) return
-      // Tab stays inside the window
-      const stops = [...boxRef.current.querySelectorAll('button:not(:disabled), input')]
-      const first = stops[0], last = stops[stops.length - 1]
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      if (backTo.current?.isConnected) backTo.current.focus()
-    }
   }, [open])
 
   const cards = useMemo(() => toModelCards(catalog.allModels, catalog.labelFor, currentId === 'auto' ? '' : currentId), [catalog.allModels, currentId])
@@ -64,44 +47,35 @@ export default function ModelPicker({ open, onClose, catalog, currentId, onPick 
   const pick = id => { onPick(id); onClose() }
 
   return (
-    <div style={{ ...s.paletteOverlay, paddingTop:'8vh' }} onClick={onClose}>
-      <div ref={boxRef} role="dialog" aria-modal="true" aria-label="Choose a model"
-        style={{ ...s.palette, width:'720px', maxHeight:'80vh' }} onClick={e => e.stopPropagation()}>
-        <div style={s.settingsHeader}>
-          <span style={s.settingsTitle}>Models</span>
-          <button type="button" onClick={onClose} style={s.closeBtn} aria-label="Close the model list">✕</button>
+    <Dialog title="Choose a model" size="mid" onClose={onClose}>
+      <div className="pb">
+        <button type="button" data-model="auto" aria-pressed={currentId === 'auto'} onClick={() => pick('auto')}
+          style={{ ...card, width:'100%', ...(currentId === 'auto' ? cardOn : {}) }}>
+          <span style={s.modelLabelText}>Auto</span>
+          <span style={line}>Eidetic picks the model that fits each message.</span>
+        </button>
+        <input value={text} onChange={e => setText(e.target.value)} aria-label="Search models"
+          placeholder="Search models" style={{ width:'100%', marginTop:'0.5rem' }} />
+        <div role="status" style={{ ...line, margin:'0.4rem 0' }}>
+          {catalog.loading && !cards.length ? 'Loading…'
+            : text.trim() ? `${shown.length} found`
+            : `${online} online${cards.length > online ? ` · ${cards.length - online} offline` : ''}`}
+          {catalog.check && ` · ${checkLine(catalog.check)}`}
         </div>
-        <div style={{ padding:'0.6rem 0.9rem', borderBottom:`1px solid ${LINE}` }}>
-          <button type="button" data-model="auto" aria-pressed={currentId === 'auto'} onClick={() => pick('auto')}
-            style={{ ...card, ...(currentId === 'auto' ? cardOn : {}) }}>
-            <span style={s.modelLabelText}>Auto</span>
-            <span style={line}>Eidetic picks the model that fits each message.</span>
-          </button>
-          <input value={text} onChange={e => setText(e.target.value)} aria-label="Search models"
-            placeholder="Search models…" style={{ ...s.sideSearchInput, marginTop:'0.5rem' }} />
-          <div role="status" style={line}>
-            {catalog.loading && !cards.length ? 'Loading…'
-              : text.trim() ? `${shown.length} found`
-              : `${online} online${cards.length > online ? ` · ${cards.length - online} offline` : ''}`}
-            {catalog.check && ` · ${checkLine(catalog.check)}`}
+        {catalog.error && (
+          <div role="alert" style={{ ...line, color:ALERT, marginBottom:'0.5rem' }}>
+            Could not load the newest list.{' '}
+            <button type="button" onClick={catalog.refresh} style={s.actionBtn}>Try again</button>
           </div>
-        </div>
-        <div style={{ ...s.paletteBody, padding:'0.6rem 0.9rem' }}>
-          {catalog.error && (
-            <div role="alert" style={{ ...line, color:ALERT, marginBottom:'0.5rem' }}>
-              Could not load the newest list.{' '}
-              <button type="button" onClick={catalog.refresh} style={s.actionBtn}>Try again</button>
-            </div>
-          )}
-          {!catalog.loading && !catalog.error && cards.length === 0 && (
-            <div style={line}>No models to show right now. Auto still works.</div>
-          )}
-          {cards.length > 0 && shown.length === 0 && <div style={line}>No model matches that.</div>}
-          <div style={grid}>
-            {shown.map(m => <ModelCard key={m.id} m={m} picked={m.id === currentId} onPick={pick} />)}
-          </div>
+        )}
+        {!catalog.loading && !catalog.error && cards.length === 0 && (
+          <div style={line}>No models to show right now. Auto still works.</div>
+        )}
+        {cards.length > 0 && shown.length === 0 && <div style={line}>No model matches that.</div>}
+        <div style={grid}>
+          {shown.map(m => <ModelCard key={m.id} m={m} picked={m.id === currentId} onPick={pick} />)}
         </div>
       </div>
-    </div>
+    </Dialog>
   )
 }

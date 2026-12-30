@@ -15,7 +15,7 @@ DELETE /auth/me/api-key       revoke API key
 
 ## Chat
 ```
-POST /chat/stream             SSE streaming (json: message, conversation_id?, model_override?, file_ids?, image_b64?)
+POST /chat/stream             SSE streaming (json: message, conversation_id?, locked_model? (new chat only), model_override?, file_ids?, image_b64?)
 POST /chat                    non-streaming (stateless; cost-capped + spend metered)
 POST /v1/chat/completions     OpenAI-compatible, streaming + non-streaming (cost-capped + spend metered)
 ```
@@ -31,6 +31,15 @@ GET    /conversations/{id}/messages   message history with activity traces
 PATCH  /conversations/{id}            update title or locked_model
 DELETE /conversations/{id}
 GET    /conversations/{id}/export     markdown export
+```
+
+## Models
+```
+GET  /models                          the models people can choose, and when they were checked
+GET  /admin/models                    admin: every model, last and next check
+PATCH /admin/models/{id}              admin: enabled false = hide, true = show; price, request extras
+POST /admin/models/{id}/verify        admin: ask one model now
+POST /admin/models/rescan             admin: check them all now
 ```
 
 ## Files

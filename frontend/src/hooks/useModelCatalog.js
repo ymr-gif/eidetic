@@ -1,5 +1,6 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { MODEL_KEYS, MODEL_LABELS } from '../lib/chatConstants.js'
+import { isOnline } from '../lib/modelList.js'
 
 // Throttle for the window-focus refresh — GET /api/models is cheap (catalog_cache.ensure_fresh()
 // is a 15s in-process guard server-side) but no need to hit it on every tab switch.
@@ -18,7 +19,12 @@ const ROLE_ORDER = ['llama', 'coder', 'reasoning']
 // (chatConstants.js) before the first fetch resolves, or for an id the catalog no longer lists
 // (e.g. a retired id on an old persisted message).
 export default function useModelCatalog(token) {
-  const [models, setModels] = useState([])
+  // every listed model, offline ones too: only the model list shows those
+  const [allModels, setAllModels] = useState([])
+  // what can be used now (a role's row always counts: its role falls back by itself)
+  const models = useMemo(() => allModels.filter(m => m.role || isOnline(m)), [allModels])
+  // when the models were last checked, and when they will be again
+  const [check, setCheck] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const lastFetchRef = useRef(0)
@@ -32,7 +38,8 @@ export default function useModelCatalog(token) {
       const r = await fetch('/api/models', { headers: authHeaders })
       if (r.ok) {
         const data = await r.json()
-        setModels(Array.isArray(data.models) ? data.models : [])
+        setAllModels(Array.isArray(data.models) ? data.models : [])
+        setCheck(data.check || null)
         setError(null)
       } else {
         setError(r.status)
@@ -113,7 +120,7 @@ export default function useModelCatalog(token) {
     // other (non-role) id.
     const role = roleKeyForId(id)
     if (role) return roleModels[role].label
-    const entry = models.find(m => m.id === id)
+    const entry = allModels.find(m => m.id === id)
     return entry?.label || MODEL_LABELS[id] || id
   }
 
@@ -124,8 +131,8 @@ export default function useModelCatalog(token) {
   const catalogModels = models.filter(m => !m.role)
 
   return {
-    models, roleModels, roleModelList, roleCollides, defaultCompareIds, catalogModels,
+    models, allModels, roleModels, roleModelList, roleCollides, defaultCompareIds, catalogModels,
     roleKeyForId, labelFor, entryFor,
-    loading, error, refresh: load,
+    check, loading, error, refresh: load,
   }
 }

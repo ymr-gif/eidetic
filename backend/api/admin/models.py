@@ -3,12 +3,11 @@ disable + price/context-window override individual models, trigger a manual
 Rescan. Same require_role("admin") + _audit() pattern as the rest of
 api/admin/*.py.
 
-Enabling a model that has never once answered a live probe
-(`last_live_at IS NULL` — migration 051) is refused with 409, `detail="never_live"`
-(bare string — frontend does an exact match). Disabling is always allowed
-regardless. The row is still returned by GET either way — this only guards
-the enable action, never visibility.
+`enabled` means "shown to people". Every model starts as shown; `false` hides
+it, and it stays hidden after every check until an admin shows it again. A
+shown model is still only offered while it answers.
 """
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone
@@ -24,7 +23,9 @@ from core.db import get_db
 from models import ModelCatalog, User
 from llm.catalog import cache as catalog_cache
 from llm.catalog.scanner import get_scan_meta, is_scan_running, run_scan
+from llm.catalog.schedule import next_at
 from llm.catalog.store import get_row, list_rows
+from llm.catalog.verify import TTFB_FAIL_RATE_LIMITED, probe_ttfb, verify_model
 
 from .utils import _audit
 
@@ -56,6 +57,12 @@ def _row_out(row: ModelCatalog) -> dict:
         "request_extras":  row.request_extras,
         "min_max_tokens":  row.min_max_tokens,
         "last_live_at":    row.last_live_at.isoformat() if row.last_live_at else None,
+        # Why a model is or is not a promotion candidate.
+        "ttfb_ms":         row.ttfb_ms,
+        "tool_ok":         row.tool_ok,
+        "reasoning_leak":  row.reasoning_leak,
+        "ttfb_fail_reason": row.ttfb_fail_reason,
+        "verified_at":     row.verified_at.isoformat() if row.verified_at else None,
         "last_checked":    row.last_checked.isoformat() if row.last_checked else None,
         "first_seen":      row.first_seen.isoformat()   if row.first_seen   else None,
         "updated_at":      row.updated_at.isoformat()   if row.updated_at   else None,
@@ -71,8 +78,56 @@ async def list_catalog(
     db:     AsyncSession = Depends(get_db),
 ):
     rows = await list_rows(db, q=q, status=status)
-    meta = await get_scan_meta()
-    return {"models": [_row_out(r) for r in rows], "scan_meta": meta}
+    full = await get_scan_meta()
+    return {
+        "models":        [_row_out(r) for r in rows],
+        "scan_meta":     full,
+        "small_check":   await get_scan_meta("small"),
+        "next_check_at": next_at(full),
+    }
+
+
+@router.post("/models/{model_id:path}/verify")
+async def verify_catalog_model(
+    model_id: str,
+    admin:    User        = Depends(require_role("admin")),
+    db:       AsyncSession = Depends(get_db),
+):
+    """Run both stricter checks now (first word and tool call), as the scanner does.
+    Both are needed: a model with no `ttfb_ms` can never be promoted."""
+    row = await get_row(db, model_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Model not found in catalog")
+
+    ttfb_result, verify_result = await asyncio.gather(
+        probe_ttfb(model_id, asyncio.Semaphore(1)),
+        verify_model(model_id),
+    )
+    if ttfb_result["fail_reason"] == TTFB_FAIL_RATE_LIMITED:  # says nothing about the model
+        raise HTTPException(status_code=429, detail="NVIDIA is busy. Nothing was changed. Try again in a minute.")
+    row.ttfb_ms = ttfb_result["ttfb_ms"]
+    row.ttfb_fail_reason = ttfb_result["fail_reason"]
+    row.tool_ok = verify_result["tool_ok"]
+    row.reasoning_leak = verify_result["reasoning_leak"]
+    row.verified_at = datetime.now(timezone.utc)
+    row.updated_at = row.verified_at
+    if ttfb_result["ttfb_ms"] is not None:  # it answered: online from now on
+        row.status, row.http_status, row.fail_count = "live", 200, 0
+        row.last_live_at = row.last_checked = row.verified_at
+
+    result = {
+        "ttfb_ms":          ttfb_result["ttfb_ms"],
+        "ttfb_fail_reason": ttfb_result["fail_reason"],
+        "tool_ok":          verify_result["tool_ok"],
+        "reasoning_leak":   verify_result["reasoning_leak"],
+        "error":            verify_result["error"],
+        "latency_ms":       verify_result["latency_ms"],
+    }
+    await _audit(db, admin, "model_catalog.verified", detail={"model_id": model_id, **result})
+    await db.commit()
+    await catalog_cache.publish()
+
+    return {"model_id": model_id, **result}
 
 
 class ModelPatch(BaseModel):
@@ -102,21 +157,6 @@ async def patch_catalog_model(
 
     if updated.get("enabled") is False and model_id in set(config.MODELS.values()):
         raise HTTPException(status_code=409, detail="Cannot disable a role model (llama/coder/reasoning)")
-
-    # Never offer a model that was never live. Enabling is
-    # blocked (disabling never is — that's always safe) when the row has
-    # never once answered a probe with status="live". A row currently
-    # status="live" always has last_live_at set (store.py sets it on every
-    # live probe; migration 051 backfilled pre-existing live rows), so this
-    # only fires for not_found/gone/delisted/timeout/error ids that have
-    # NEVER been live — exactly the repro (timeout, fail_count=1, enabled).
-    # `detail` is a bare string ("never_live"), matching this endpoint's own
-    # existing 409 precedent (the role-model-disable check two lines up) —
-    # the frontend does an exact `data.detail === 'never_live'` match and
-    # supplies its own user-facing copy, same as it already does for the
-    # role-model-disable 409.
-    if updated.get("enabled") is True and row.last_live_at is None:
-        raise HTTPException(status_code=409, detail="never_live")
 
     if ("price_in" in updated) != ("price_out" in updated):
         raise HTTPException(status_code=400, detail="price_in and price_out must be set together")

@@ -5,8 +5,8 @@ here are defaults; `backend/config.py` and `.env.example` are the source of trut
 
 ## Inference & Routing
 - **Keyword classifier** automatically picks the right model for the task; supports per-request override and per-conversation model lock
-- **Live model catalog** (admin-curated): scheduled scanner probes available NVIDIA NIM models; admins enable/disable, set per-model pricing and request extras; users can search and pick models by name, lock conversations to them, or compare 2–4 models side-by-side
-- **Fallback chain**: `chosen model → reasoning → coder → llama` — never drops a request if a model is available
+- **Live model catalog**: every chat model on the NVIDIA key is checked once a week, the ones in use every six hours; the ones that answered are open to everyone signed in, demo guests too. Admins can hide one, set per-model pricing and request extras, and hear when a model in use stops. Users pick a model by name, lock conversations to it, or compare 2–4 models side-by-side
+- **Fallback chain**: `chosen model → the classifier's model → the other roles → two more checked models`, without those that did not answer their last check; a chosen model that is down is named in the chat and stays chosen
 - **Circuit breaker**: 5 consecutive failures trip the circuit; 90s cooldown; Redis-persisted across restarts; pre-tripped at startup if a model probe fails
 - **Retry with jitter**: up to 4 attempts with exponential + jitter backoff (~1s / 2s / 4s / 8s)
 - **Rate limiting**: sliding-window per user (15 req/60s) + per model (llama=15, coder=10, reasoning=5); Redis-backed; counted inside each API process while Redis is down

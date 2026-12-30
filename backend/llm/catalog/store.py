@@ -37,21 +37,27 @@ async def upsert_scan_result(
     http_status: int | None,
     latency_ms: int | None,
     label: str | None,
-    seed_enabled: bool,
     reasoning: bool | None = None,
+    ttfb_ms: int | None = None,
+    tool_ok: bool | None = None,
+    reasoning_leak: bool | None = None,
+    ttfb_fail_reason: str | None = None,
+    verified: bool = False,
 ) -> ModelCatalog:
     """Apply one scan probe result to the row for `model_id`, creating it if
-    this is the first time the scanner has ever seen this id. `seed_enabled`
-    only applies on first sight (role models start enabled, everything else
-    starts disabled — admin must opt in); it is never re-applied to an
-    existing row, so an admin's explicit enable/disable choice always wins.
+    this is the first time the scanner has ever seen this id. A new model
+    starts as shown (`enabled`). That field is never touched on an existing
+    row, so a model an admin hid stays hidden after every check.
 
     `last_live_at` (migration 051) is set to `now` whenever
     `status == "live"` and left untouched on every other outcome — it never
     goes backward to null once a model has genuinely been live at least
     once. Consulted by llm/catalog/cache.py:_entry_available so a model that
     has only ever timed out/errored (never live) isn't tolerated as
-    "available" just because fail_count hasn't reached 2 yet."""
+    "available" just because fail_count hasn't reached 2 yet.
+
+    `ttfb_ms`, `tool_ok`, `reasoning_leak` and `ttfb_fail_reason` are written only when
+    `verified` (the stricter checks ran). Otherwise the last result stays."""
     now = datetime.now(timezone.utc)
     row = await db.get(ModelCatalog, model_id)
 
@@ -63,9 +69,14 @@ async def upsert_scan_result(
             http_status=http_status,
             latency_ms=latency_ms,
             fail_count=0 if status == "live" else 1,
-            enabled=seed_enabled,
+            enabled=True,
             reasoning=reasoning,
             last_live_at=now if status == "live" else None,
+            ttfb_ms=ttfb_ms if verified else None,
+            tool_ok=tool_ok if verified else None,
+            reasoning_leak=reasoning_leak if verified else None,
+            ttfb_fail_reason=ttfb_fail_reason if verified else None,
+            verified_at=now if verified else None,
             first_seen=now,
             last_checked=now,
             updated_at=now,
@@ -81,6 +92,12 @@ async def upsert_scan_result(
         row.last_live_at = now
     if reasoning is not None:
         row.reasoning = reasoning
+    if verified:
+        row.ttfb_ms = ttfb_ms
+        row.tool_ok = tool_ok
+        row.reasoning_leak = reasoning_leak
+        row.ttfb_fail_reason = ttfb_fail_reason
+        row.verified_at = now
     if not row.label and label:
         row.label = label
     row.last_checked = now

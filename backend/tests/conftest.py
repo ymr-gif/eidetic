@@ -25,6 +25,23 @@ os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://u:p@localhost/db")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret")
 
+# ── Pinned model ids for the unit tier ──
+# config.py loads ../.env, so these tests would depend on whatever a developer's
+# .env names. config.py's defaults are distinct per role and priced. Set before
+# `config` is imported: load_dotenv() does not override. Off for live and infra
+# tiers, which need the real server's ids.
+if not (
+    os.getenv("RUN_LIVE_NIM", "").lower() in ("1", "true", "yes")
+    or os.getenv("RUN_INFRA", "").lower() in ("1", "true", "yes")
+):
+    os.environ["MODEL_LLAMA"]     = "openai/gpt-oss-20b"
+    os.environ["MODEL_CODER"]     = "deepseek-ai/deepseek-v4-flash-0731"
+    os.environ["MODEL_REASONING"] = "nvidia/nemotron-3-super-120b-a12b"
+    os.environ["MODEL_EMBEDDING"] = "nvidia/nemotron-3-embed-1b"
+
+# No picture reader runs beside the tests: a test that wants one names it itself.
+os.environ["PICTURE_READER_URL"] = ""
+
 BASE_URL = os.getenv("VERIFY_BASE_URL", "http://localhost:8000").rstrip("/")
 # Usernames may keep sane defaults; passwords have NO literal default. The old admin-secret/
 # user-secret pair was rotated 2026-07-22 and the live values live outside the repo — a missing

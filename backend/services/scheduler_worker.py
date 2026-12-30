@@ -4,24 +4,26 @@ import logging
 import os
 import subprocess
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from apscheduler.triggers.cron import CronTrigger
-from croniter import croniter
+from fastapi import HTTPException
 from sqlalchemy import select
 
 import config
 import llm.client as llm_client
-from config import BACKUP_SCHEDULE, DATABASE_URL, DIGEST_ENABLED, DIGEST_SCHEDULE, MODELS, REDIS_URL, REQUEST_TIMEOUT
+from config import BACKUP_SCHEDULE, DATABASE_URL, DIGEST_ENABLED, DIGEST_SCHEDULE, REDIS_URL, REQUEST_TIMEOUT
 from core.arq_pool import init_arq_pool
+from llm.catalog import cache as catalog_cache, role_state
+from llm.catalog.promotion import effective_role_model
 from core.db import AsyncSessionLocal, init_db
 from core.logger import setup_logging
 from core.neo4j_client import close_neo4j, init_neo4j
 from llm.nim import call as nim_call
 from llm.model_extras import apply_request_extras
+from llm.service.chain import auto_chain, with_pick
 from models import File as FileModel, ScheduledPrompt, ScheduledPromptRun, User, UserGoal, UserInsight, UserMemory, UserMemoryVersion
 from services.cron_times import CronTimes, next_time
 from services.processor import process_file_async
@@ -52,19 +54,39 @@ async def execute_scheduled_prompt(
             return
 
         try:
-            model = s.model_override or MODELS["llama"]
-            # Scheduled prompts are a real chat turn (saved as a File) — same
-            # reasoning-toggle extras as any other chat turn: applied
-            # unconditionally, including to the reasoning role.
-            result = await nim_call(
-                model    = model,
-                messages = [{"role": "user", "content": s.prompt}],
-                request_id = str(run_id),
-                model_params = apply_request_extras(model, None),
-            )
+            from api.chat.helpers import _check_cost_cap
+            from api.chat.model_resolve import _resolve_model
+            from api.chat.usage_ledger import SCHEDULED_ENDPOINT, record_stateless_usage
 
-            if not result.get("ok"):
-                raise RuntimeError(result.get("error", "NIM call failed"))
+            owner = await db.get(User, s.user_id)
+            if owner is None or not owner.is_active:
+                raise RuntimeError("Account is switched off")
+            try:
+                await _check_cost_cap(owner, db)
+            except HTTPException as e:
+                raise RuntimeError(e.detail) from None
+
+            await catalog_cache.ensure_fresh()
+            await role_state.ensure_fresh()
+            chain  = with_pick(_resolve_model(s.model_override), auto_chain(effective_role_model("llama")))
+            for model in chain:  # the next one when a model doesn't answer
+                result = await nim_call(
+                    model        = model,
+                    messages     = [{"role": "user", "content": s.prompt}],
+                    request_id   = str(run_id),
+                    model_params = apply_request_extras(model, None),
+                )
+                content = result.get("content") or ""
+                if result.get("ok"):  # an empty answer costs too
+                    await record_stateless_usage(
+                        db, s.user_id, endpoint=SCHEDULED_ENDPOINT, model=model,
+                        prompt_text=s.prompt, response_text=content, usage=result.get("usage"),
+                    )
+                if content.strip():
+                    break
+                logger.warning("[scheduler] %s gave no answer: %s", model, result.get("error") or "empty")
+            else:
+                raise RuntimeError(result.get("error") or "The model gave an empty answer")
 
             content  = result["content"]
             ts       = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -133,7 +155,13 @@ async def _fire(schedule_id: uuid.UUID) -> None:
 
 
 async def sync_schedules(scheduler: AsyncIOScheduler) -> None:
-    """Load all active schedules from DB, add/remove APScheduler jobs to match."""
+    """Load all active schedules from DB, add/remove APScheduler jobs to match.
+
+    Also runs the auto-promotion revert check, which does nothing when the feature is off and
+    never raises."""
+    from llm.catalog.promotion import check_reverts
+    await check_reverts()
+
     async with AsyncSessionLocal() as db:
         result = await db.execute(
             select(ScheduledPrompt).where(ScheduledPrompt.is_active == True)
@@ -280,19 +308,22 @@ async def run_demo_reap() -> None:
 
 
 async def run_catalog_scan(trigger: str = "cron") -> None:
-    """Enqueue (or run inline if no ARQ pool) a live model catalog scan.
-    No-op in homeserver mode — checked here too so a
-    missing-scan-meta startup kick doesn't fire needlessly; run_scan() itself
-    also no-ops, this just avoids an idle enqueue."""
+    """Start a check of the models when one is due (llm/catalog/schedule.py): the weekly one of
+    all of them, or the small one of those in use."""
     if config.LLM_BACKEND == "homeserver":
+        return
+    from llm.catalog.schedule import due_now
+    kind = await due_now()
+    if not kind:
         return
     from core.arq_pool import get_arq_pool
     pool = get_arq_pool()
     if pool:
-        await pool.enqueue_job("scan_model_catalog_job", trigger=trigger)
+        # The fixed id keeps a waiting or running one from being queued twice
+        await pool.enqueue_job("scan_model_catalog_job", trigger=trigger, kind=kind, _job_id=f"catalog-check-{kind}")
         return
     from llm.catalog.scanner import run_scan
-    await run_scan(trigger=trigger)
+    await run_scan(trigger=trigger, kind=kind)
 
 
 async def run_backup() -> None:
@@ -408,25 +439,18 @@ async def main() -> None:
     )
     logger.info("[scheduler] integration sync scheduled every 6h")
 
-    # Live model catalog scan every 6 hours (offset :30 from integration sync
-    # above so the two don't compete for the outbound-request burst at :00).
+    # Looks often, checks rarely: also makes up a check missed while the computer was off.
+    # The first look is a minute after the start, when live chat has settled.
     scheduler.add_job(
         run_catalog_scan,
-        CronTrigger.from_crontab("30 */6 * * *", timezone="UTC"),
-        id = "__catalog_scan__",
+        "interval",
+        minutes       = 10,
+        next_run_time = datetime.now(timezone.utc) + timedelta(minutes=1),
+        id            = "__catalog_scan__",
     )
-    logger.info("[scheduler] catalog scan scheduled every 6h at :30")
-
-    # First deploy / fresh DB: no scan has ever run, so the catalog is empty
-    # and every model picker would show nothing but the 3 roles. Kick one scan
-    # in the background instead of waiting up to 6h for the first cron tick.
-    try:
-        from llm.catalog.scanner import get_scan_meta
-        if config.LLM_BACKEND != "homeserver" and not await get_scan_meta():
-            logger.info("[scheduler] no catalog scan meta found — running an initial scan")
-            asyncio.create_task(run_catalog_scan(trigger="startup"))
-    except Exception as e:
-        logger.warning("[scheduler] startup catalog-scan check failed: %s", e)
+    logger.info("[scheduler] model check weekly (%s %02d:00 %s), models in use every %dh",
+                config.CATALOG_CHECK_DAY, config.CATALOG_CHECK_HOUR, config.CATALOG_CHECK_TZ,
+                config.CATALOG_SMALL_CHECK_HOURS)
 
     if DIGEST_ENABLED:
         try:

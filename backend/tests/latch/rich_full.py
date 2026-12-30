@@ -311,12 +311,12 @@ def sec_metrics_observability(ctx):
 
 
 def sec_cache(ctx):
-    """model_override pins the 8B so a NIM-side fallback can't flip the cache key mid-test
-    (override is cache-compatible; bypass only triggers on model_params/files/images)."""
+    """Saved answers are only used when no personal context reached the model. From the
+    second chat on an account has last-session context, so a resend is answered afresh."""
     admin = ctx["admin"]
     msg = f"Reply with exactly the word OK. (probe {RUN_TAG})"
     code1, _, d1 = admin.stream(msg, model_override="llama")                  # cacheable
-    code2, _, d2 = admin.stream(msg, model_override="llama")                  # identical → hit
+    code2, _, d2 = admin.stream(msg, model_override="llama")                  # identical → fresh answer
     code3, _, d3 = admin.stream(msg, model_override="llama", temperature=0.4)  # params → bypass
     for cid in (d1.get("conversation_id"), d2.get("conversation_id"), d3.get("conversation_id")):
         if cid:
@@ -324,9 +324,9 @@ def sec_cache(ctx):
                             lambda c=cid: admin.delete(f"/conversations/{c}")))
     assert code1 == code2 == code3 == 200
     assert d1.get("cache_hit") is False, f"first send cache_hit={d1.get('cache_hit')}"
-    assert d2.get("cache_hit") is True, f"identical resend not cached (cache_hit={d2.get('cache_hit')})"
+    assert d2.get("cache_hit") is False, "resend with personal context should bypass cache"
     assert d3.get("cache_hit") is False, "model-params send should bypass cache"
-    return "miss → hit → param-bypass ok"
+    return "miss → context-bypass → param-bypass ok"
 
 
 def sec_notifications(ctx):

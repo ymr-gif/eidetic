@@ -21,6 +21,9 @@ def test_health_ok(client):
 
 def test_metrics_exposed(client):
     r = client.get("/metrics")
+    if str(client.base_url).rstrip("/").endswith("/api"):
+        assert r.status_code == 404  # through the website: not for visitors
+        return
     assert r.status_code == 200
     assert "# HELP" in r.text or "# TYPE" in r.text
 

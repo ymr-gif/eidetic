@@ -17,6 +17,7 @@ _EVENT_TO_PREF = {
     "scheduled": "email_scheduled",
     "insight": "email_insights",
 }
+_ALWAYS_EMAIL = {"model_stopped"}  # only admins get it, and no preference turns it off
 
 
 async def _load_prefs(user_id: int, db: AsyncSession) -> UserNotificationPreferences:
@@ -58,7 +59,8 @@ async def notify(user_id: int, event_type: str, subject: str, body: str, url: st
     async with AsyncSessionLocal() as db:
         prefs = await _load_prefs(user_id, db)
         email_field = _EVENT_TO_PREF.get(event_type)
-        send_email_ch = email_field and getattr(prefs, email_field, False) and config.SMTP_HOST
+        wants_email = event_type in _ALWAYS_EMAIL or (email_field and getattr(prefs, email_field, False))
+        send_email_ch = wants_email and config.SMTP_HOST
         send_push_ch = prefs.push_enabled and config.VAPID_PUBLIC_KEY and config.VAPID_PRIVATE_KEY
 
     if send_email_ch:

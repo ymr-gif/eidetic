@@ -1,16 +1,18 @@
 import s, { ALERT } from '../../../lib/chatStyles.js'
 import { usePanelProps } from '../PanelPropsContext.js'
 import CatalogRow from './CatalogRow.jsx'
-import { sortCatalogRows, describeScan } from './catalogSort.js'
+import RolesStrip from './RolesStrip.jsx'
+import { sortCatalogRows, describeScan, describeNext } from './catalogSort.js'
 
 const STATUS_OPTIONS = ['', 'live', 'timeout', 'error', 'not_found', 'gone', 'delisted']
 
 export default function ModelCatalogPanel() {
   const p = usePanelProps()
-  const { rows, scanMeta, loading, error, query, setQuery, statusFilter, setStatusFilter, rescanning, rescanMsg, rescan, patchModel, savingId, reload } = p.adminModels
+  const { rows, scanMeta, nextCheckAt, smallCheck, loading, error, query, setQuery, statusFilter, setStatusFilter, rescanning, rescanMsg, rescan, patchModel, verifyModel, savingId, reload } = p.adminModels
 
   const sortedRows = sortCatalogRows(rows)
   const scan = describeScan(scanMeta)
+  const next = describeNext(nextCheckAt, smallCheck)
 
   return (
     <div style={s.dockPane}>
@@ -32,13 +34,15 @@ export default function ModelCatalogPanel() {
           </button>
           <span style={s.modelsScanMeta} title={scan.title}>{rescanMsg || scan.text}</span>
         </div>
+        {next && <div style={{ ...s.modelsScanMeta, flex:'none', whiteSpace:'normal' }}>{next}</div>}
       </div>
       <div style={s.modelsBody}>
+        <RolesStrip token={p.token} enabledKey={rows.filter(r => r.enabled).map(r => r.id).join()} />
         {error && <div style={{ fontSize:'13px', color:ALERT, marginBottom:'0.5rem' }}>{error}</div>}
         {loading && rows.length === 0 && <p style={s.emptyMem}>Loading…</p>}
         {!loading && rows.length === 0 && <p style={s.emptyMem}>No models match.</p>}
         {sortedRows.map(row => (
-          <CatalogRow key={row.id} row={row} onSave={patchModel} saving={savingId === row.id} />
+          <CatalogRow key={row.id} row={row} onSave={patchModel} onVerify={verifyModel} saving={savingId === row.id} />
         ))}
       </div>
     </div>

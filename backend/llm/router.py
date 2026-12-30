@@ -1,9 +1,27 @@
+import asyncio
 import logging
+import re
 import time
+from functools import lru_cache
 
 import config
 
 logger = logging.getLogger("router")
+
+# The answer waits for this one word. A model that hangs would hold it up for a minute and a half.
+_INTENT_WAIT_S = 5
+
+
+@lru_cache(maxsize=None)
+def _as_words(words: frozenset) -> re.Pattern:
+    # Whole words and their usual endings: "bugs" and "debugging" count, "classic" is not "class"
+    return re.compile(r"\b(?:" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True))
+                      + r")(?:s|es|d|ed|ing|ging|ming)?\b")
+
+
+def _has(msg: str, words: set) -> bool:
+    return bool(_as_words(frozenset(words)).search(msg))
+
 
 # --- User-intent classification (Reasoning Loop) ----------------
 # Distinct from classify()/classify_query(): this asks WHAT the user is trying to
@@ -11,7 +29,7 @@ logger = logging.getLogger("router")
 # answer (question). Feeds retrieval breadth + tool eagerness, not model choice.
 _INTENT_TASK = {
     "create", "build", "make", "add", "update", "edit", "change", "modify",
-    "delete", "remove", "fix", "implement", "write a", "write the", "generate",
+    "delete", "remove", "fix", "implement", "write a", "write an", "write the", "generate",
     "run", "execute", "schedule", "send", "rename", "patch", "append", "refactor",
     "set up", "configure", "install", "deploy",
 }
@@ -76,8 +94,10 @@ def _looks_like_request(message: str) -> bool:
 
 _CODER_KEYWORDS = {
     "code", "error", "bug", "fix", "debug", "function", "class", "implement",
-    "write a", "script", "program", "algorithm", "syntax", "compile", "refactor",
+    "write a", "write an", "script", "program", "algorithm", "syntax", "compile", "refactor",
     "import", "library", "api", "sql", "query", "regex",
+    "javascript", "typescript", "codebase", "programmer", "compiler", "debugger",
+    "implementation", "mysql", "postgresql", "sqlite",
 }
 
 _REASONING_KEYWORDS = {
@@ -93,11 +113,11 @@ _QUERY_FACTUAL = {
 
 _QUERY_RELATIONAL = {
     "compare", "difference", "relation", "between", "versus", "vs",
-    "similar", "connected", "related", "correlation", "link", "associate",
+    "similar", "similarity", "relationship", "connected", "related", "correlation", "link", "associate",
 }
 
 _QUERY_TEMPORAL = {
-    "before", "after", "when", "recent", "history", "timeline", "sequence",
+    "before", "after", "when", "recent", "recently", "history", "timeline", "sequence",
     "order", "earlier", "previously", "later", "since", "during", "past",
 }
 
@@ -109,22 +129,22 @@ _QUERY_BROAD = {
 
 def classify(message: str) -> str:
     msg = message.lower()
-    if any(kw in msg for kw in _CODER_KEYWORDS):
+    if _has(msg, _CODER_KEYWORDS):
         return "coder"
-    if any(kw in msg for kw in _REASONING_KEYWORDS):
+    if _has(msg, _REASONING_KEYWORDS):
         return "reasoning"
     return "llama"
 
 
 def classify_query(message: str) -> str:
     msg = message.lower()
-    if any(kw in msg for kw in _QUERY_RELATIONAL):
+    if _has(msg, _QUERY_RELATIONAL):
         return "relational"
-    if any(kw in msg for kw in _QUERY_TEMPORAL):
+    if _has(msg, _QUERY_TEMPORAL):
         return "temporal"
-    if any(kw in msg for kw in _QUERY_FACTUAL):
+    if _has(msg, _QUERY_FACTUAL):
         return "factual"
-    if any(kw in msg for kw in _QUERY_BROAD):
+    if _has(msg, _QUERY_BROAD):
         return "broad"
     return "factual"
 
@@ -138,8 +158,8 @@ def classify_intent(message: str) -> str:
     if _is_ack(message):
         return "closing"
     msg = message.lower()
-    task    = any(kw in msg for kw in _INTENT_TASK)
-    explore = any(kw in msg for kw in _INTENT_EXPLORE)
+    task    = _has(msg, _INTENT_TASK)
+    explore = _has(msg, _INTENT_EXPLORE)
     if task and not explore:
         return "task"
     if explore and not task:
@@ -163,7 +183,10 @@ async def classify_intent_hybrid(message: str, request_id: str = "") -> str:
     # Ambiguous or no keyword signal → single constrained 8B classification.
     try:
         from llm import nim
+        from llm.catalog.promotion import effective_role_model
         from llm.model_extras import apply_request_extras
+        from llm.service.chain import auto_chain
+        model  = auto_chain(effective_role_model("llama"))[0]
         prompt = (
             "Classify the user's intent as exactly one word: task, exploration, "
             "question, or closing.\n"
@@ -179,12 +202,12 @@ async def classify_intent_hybrid(message: str, request_id: str = "") -> str:
             "Message: ok how about arrays?\nIntent: question\n"
             f"Message: {message}\nIntent:"
         )
-        result = await nim.call(
-            config.MODELS["llama"],
+        result = await asyncio.wait_for(nim.call(
+            model,
             [{"role": "user", "content": prompt}],
             request_id or "intent",
-            model_params=apply_request_extras(config.MODELS["llama"], {"max_tokens": 4, "temperature": 0.0}),
-        )
+            model_params=apply_request_extras(model, {"max_tokens": 4, "temperature": 0.0}),
+        ), _INTENT_WAIT_S)
         if result.get("ok") and result.get("content"):
             word = result["content"].strip().lower()
             for cand in ("task", "exploration", "closing", "question"):
@@ -198,7 +221,9 @@ async def classify_intent_hybrid(message: str, request_id: str = "") -> str:
 async def route(message: str, request_id: str) -> tuple[str, float]:
     start  = time.monotonic()
     choice = classify(message)
-    model  = config.MODELS.get(choice, config.MODELS["llama"])
+    # The model serving the role now, which may differ from the configured one.
+    from llm.catalog.promotion import effective_role_model
+    model  = effective_role_model(choice) if choice in config.MODELS else effective_role_model("llama")
     latency_ms = (time.monotonic() - start) * 1000
     logger.info("[route] rid=%s model=%s latency_ms=%.2f", request_id, model, latency_ms)
     return model, latency_ms

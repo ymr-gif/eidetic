@@ -28,6 +28,7 @@ import json
 import logging
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import config
 
@@ -37,34 +38,24 @@ _REDIS_VER_KEY     = "catalog:ver"
 _REDIS_ENTRIES_KEY = "catalog:entries"
 _REFRESH_GUARD_SECONDS = 15
 
-# Definitive-down statuses never count as available regardless of enabled.
-_DEFINITIVE_DOWN = {"not_found", "gone", "delisted"}
-# Transient-failure statuses still count as available for ONE probe cycle
-# (fail_count<=1) — "tolerate 1 failed probe". Two in a row flips it.
-# Tolerance ALSO requires last_live_at to be set — a model
-# that has never once answered a probe must never be "available" just
-# because it hasn't failed twice yet. "Tolerate 1 failed probe" means a
-# model that WAS live and blipped, not one that never worked.
-_TRANSIENT = {"timeout", "error"}
+# An answer older than this does not count: a weekly check plus a day for a computer that was off.
+ONLINE_DAYS = 8
 
 _snapshot: dict[str, dict] = {}
 _snapshot_ver: str | None = None
 _last_checked_at: float = 0.0
 
 
-def _entry_available(entry: dict) -> bool:
-    if not entry.get("enabled"):
+def answers(entry: dict) -> bool:
+    """It gave readable text at its last check, and that was not too long ago."""
+    if entry.get("status") != "live" or entry.get("ttfb_fail_reason"):
         return False
-    status = entry.get("status")
-    if status == "live":
-        return True
-    if (
-        status in _TRANSIENT
-        and (entry.get("fail_count") or 0) <= 1
-        and entry.get("last_live_at")
-    ):
-        return True
-    return False
+    last = entry.get("last_live_at")
+    return not last or datetime.fromisoformat(last) > datetime.now(timezone.utc) - timedelta(days=ONLINE_DAYS)
+
+
+def _entry_available(entry: dict) -> bool:
+    return bool(entry.get("enabled")) and answers(entry)
 
 
 def row_to_entry(row) -> dict:
@@ -85,6 +76,11 @@ def row_to_entry(row) -> dict:
         "request_extras": row.request_extras,
         "min_max_tokens": row.min_max_tokens,
         "last_live_at":   row.last_live_at.isoformat() if row.last_live_at else None,
+        "last_checked":   row.last_checked.isoformat() if row.last_checked else None,
+        "ttfb_ms":          row.ttfb_ms,
+        "ttfb_fail_reason": row.ttfb_fail_reason,
+        "tool_ok":          row.tool_ok,
+        "reasoning_leak":   row.reasoning_leak,
     }
 
 
@@ -100,11 +96,13 @@ def _set_snapshot_ver(ver: str | None) -> None:
 
 async def _reload_from_db() -> None:
     from core.db import AsyncSessionLocal
+    from llm.catalog import picture_check
     from llm.catalog.store import list_rows
 
     async with AsyncSessionLocal() as db:
         rows = await list_rows(db)
-    _replace_snapshot({r.id: row_to_entry(r) for r in rows})
+        saw = await picture_check.load(db)
+    _replace_snapshot({r.id: {**row_to_entry(r), "saw_picture": r.id in saw} for r in rows})
 
 
 async def ensure_fresh() -> None:
@@ -192,6 +190,18 @@ async def publish(entries: dict[str, dict] | None = None) -> None:
 def is_available(model_id: str) -> bool:
     entry = _snapshot.get(model_id)
     return bool(entry) and _entry_available(entry)
+
+
+def answering(model_id: str) -> bool:
+    """False only when a check says so. A model that was never checked gets its chance."""
+    entry = _snapshot.get(model_id)
+    return entry is None or answers(entry)
+
+
+def offered(model_id: str) -> bool:
+    """On NVIDIA's list and not hidden by an admin. It may be offline right now."""
+    entry = _snapshot.get(model_id)
+    return bool(entry) and bool(entry.get("enabled")) and entry.get("status") != "delisted"
 
 
 def get_entry(model_id: str) -> dict | None:

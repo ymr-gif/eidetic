@@ -116,6 +116,21 @@ STREAM_TURN_BUDGET     = int(os.getenv("STREAM_TURN_BUDGET", 300))        # s, w
 STREAM_MAX_TURN_TOKENS = int(os.getenv("STREAM_MAX_TURN_TOKENS", 16000))  # accumulated output tokens across the whole turn (llm/service/stream.py)
 MAX_RETRIES     = int(os.getenv("MAX_RETRIES", 3))
 FALLBACK_ORDER  = ["reasoning", "coder", "llama"]
+# Auto leaves out models that did not answer their last check, and has the best other
+# checked models as extra backups behind the roles. It never changes a role's model.
+AUTO_USE_CHECKED_MODELS = os.getenv("AUTO_USE_CHECKED_MODELS", "true").lower() == "true"
+
+# ── Auto-promotion: move a role to a healthy catalog model while its own is down ─
+# Off by default, and never on a home server (llm/catalog/promotion.py checks both).
+MODEL_AUTO_PROMOTE_ENABLED  = os.getenv("MODEL_AUTO_PROMOTE_ENABLED", "false").lower() == "true"
+AUTO_PROMOTE_MIN_DOWN_SEC   = _int_env("AUTO_PROMOTE_MIN_DOWN_SEC",   120)  # s, continuous unhealthy time before promoting (llm.circuit_breaker.unhealthy_since)
+AUTO_PROMOTE_COOLDOWN_MIN   = _int_env("AUTO_PROMOTE_COOLDOWN_MIN",    15)  # min, at most one promotion per role in this window
+AUTO_PROMOTE_RECOVER_MIN    = _int_env("AUTO_PROMOTE_RECOVER_MIN",     30)  # min, base model must look healthy this long (consider_revert) before auto-revert
+AUTO_PROMOTE_MAX_TTFB_MS    = _int_env("AUTO_PROMOTE_MAX_TTFB_MS",   5000)  # candidate filter: streaming time-to-first-token ceiling
+AUTO_PROMOTE_MAX_STALE_MIN  = _int_env("AUTO_PROMOTE_MAX_STALE_MIN",   30)  # candidate filter: last_live_at must be this fresh
+AUTO_PROMOTE_AUTO_REVERT    = os.getenv("AUTO_PROMOTE_AUTO_REVERT", "true").lower() == "true"
+# With no recently checked candidate, promotion first re-checks this many models.
+AUTO_PROMOTE_REFRESH_MAX    = _int_env("AUTO_PROMOTE_REFRESH_MAX",      3)
 
 # ── LLM endpoint failover (chat only) ────────────────────────────────────────
 # Health-gated primary→NIM selection at the call layer. Purpose: on the Oracle
@@ -286,17 +301,25 @@ MODEL_PRICING: dict[str, dict[str, float]] = {
 }
 
 # ── Live model catalog (2026-09-20) ─────────────────────────
-# Admin-curated list of every model NIM's /v1/models currently serves, scanned
-# every 6h + on manual Rescan (llm/catalog/scanner.py). DEFAULT_MODEL_PRICE_*
-# bills any catalog model an admin enables but never sets a price for (user
-# decision: unpriced models are billed at a default rate, not $0 — see
-# llm/catalog/pricing.py:get_pricing). CATALOG_PROBE_* bound the scanner's raw
-# httpx probes (bypasses circuit breakers + metrics — maintenance traffic, not
-# a user turn).
+# Every chat model on the NVIDIA key, and whether it answers (llm/catalog/scanner.py).
+# All of them are asked once a week, and by Rescan. The ones in use are asked every
+# CATALOG_SMALL_CHECK_HOURS. A check missed while the computer was off is made up at the
+# next start. Calls start CATALOG_CHECK_GAP seconds apart: live chat shares the key's limits.
+CATALOG_CHECK_DAY         = os.getenv("CATALOG_CHECK_DAY", "sun")                # mon, tue, wed, thu, fri, sat, sun
+CATALOG_CHECK_HOUR        = _int_env("CATALOG_CHECK_HOUR", 4)                    # 0-23, in CATALOG_CHECK_TZ
+CATALOG_CHECK_TZ          = os.getenv("CATALOG_CHECK_TZ", "Asia/Manila")
+CATALOG_SMALL_CHECK_HOURS = _int_env("CATALOG_SMALL_CHECK_HOURS", 6)             # 0 = no small check
+CATALOG_CHECK_GAP         = _int_env("CATALOG_CHECK_GAP", 3)
+# DEFAULT_MODEL_PRICE_* bills a catalog model with no price of its own, so none is free.
+# CATALOG_PROBE_* bound the scanner's checks, which skip circuit breakers and metrics.
 DEFAULT_MODEL_PRICE_IN    = float(os.getenv("DEFAULT_MODEL_PRICE_IN", "0.50"))
 DEFAULT_MODEL_PRICE_OUT   = float(os.getenv("DEFAULT_MODEL_PRICE_OUT", "1.50"))
-CATALOG_PROBE_CONCURRENCY = _int_env("CATALOG_PROBE_CONCURRENCY", 6)
+CATALOG_PROBE_CONCURRENCY = _int_env("CATALOG_PROBE_CONCURRENCY", 2)
 CATALOG_PROBE_TIMEOUT     = _int_env("CATALOG_PROBE_TIMEOUT", 20)
+# Token budgets for the checks. Models think before they answer: a small budget ends before
+# any text and marks a working model as failed.
+CATALOG_TTFB_PROBE_MAX_TOKENS = _int_env("CATALOG_TTFB_PROBE_MAX_TOKENS", 1024)
+CATALOG_VERIFY_MAX_TOKENS     = _int_env("CATALOG_VERIFY_MAX_TOKENS",    300)
 
 # ── Notifications / Web Push ──────────────────────────────────────
 VAPID_PUBLIC_KEY  = os.getenv("VAPID_PUBLIC_KEY", "")

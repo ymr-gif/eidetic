@@ -18,6 +18,7 @@ import config
 from auth.security import get_current_user, require_role
 from llm.circuit_breaker import record_failure, _THRESHOLD
 from llm.model_extras import apply_request_extras
+from llm.catalog.promotion import check_promotion_for_failed_model, effective_role_model
 from core.db import AsyncSessionLocal
 from core.redis_client import get_redis
 from observability.prom_metrics import CONTENT_TYPE_LATEST, export_metrics
@@ -58,11 +59,15 @@ class ErrorResponse(BaseModel):
 async def _ping_nim() -> dict:
     t = time.monotonic()
     try:
+        # Ping the model serving the role now: an override may have moved it off the configured one.
+        from llm.catalog import role_state
+        await role_state.ensure_fresh()
+        model_id = effective_role_model("llama")
         resp = await llm_client.client.post(
             config.NIM_URL,
             headers={"Authorization": f"Bearer {config.NVIDIA_API_KEY}", "Content-Type": "application/json"},
-            json={"model": config.MODELS["llama"], "messages": [{"role": "user", "content": "hi"}],
-                  **apply_request_extras(config.MODELS["llama"], {"max_tokens": 1})},
+            json={"model": model_id, "messages": [{"role": "user", "content": "hi"}],
+                  **apply_request_extras(model_id, {"max_tokens": 1})},
             timeout=_PING_TIMEOUT,
         )
         latency = int((time.monotonic() - t) * 1000)
@@ -133,6 +138,14 @@ async def _pre_trip(model_id: str) -> None:
 
 
 async def probe_models_on_startup() -> None:
+    # Probe each role's effective model, so an override written before a restart is
+    # health-checked too.
+    from llm.catalog import role_state
+    try:
+        await role_state.ensure_fresh()
+    except Exception as e:
+        logger.warning("[probe] role_state refresh failed: %s", e)
+
     async def _probe(role: str, model_id: str) -> None:
         ok, status_code, err = await _startup_probe_attempt(model_id)
         if ok:
@@ -144,6 +157,7 @@ async def probe_models_on_startup() -> None:
             # the answer; pre-trip immediately.
             logger.warning("[probe] model=%s status=%s (definitive) — pre-tripping circuit", role, status_code)
             await _pre_trip(model_id)
+            await check_promotion_for_failed_model(model_id)
             return
 
         # Transient (timeout/5xx/network error/"overloaded") — retry once
@@ -158,8 +172,10 @@ async def probe_models_on_startup() -> None:
 
         logger.warning("[probe] model=%s failed twice (status=%s err=%s) — pre-tripping circuit", role, status_code2, err2)
         await _pre_trip(model_id)
+        await check_promotion_for_failed_model(model_id)
 
-    await asyncio.gather(*(_probe(role, model_id) for role, model_id in config.MODELS.items()))
+    effective = {role: effective_role_model(role) for role in config.MODELS}
+    await asyncio.gather(*(_probe(role, model_id) for role, model_id in effective.items()))
 
 
 @router.get("/health")

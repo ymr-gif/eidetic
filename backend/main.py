@@ -75,6 +75,8 @@ async def lifespan(app: FastAPI):
 
     logger.info("[startup] probe models...")
     try:
+        from llm.catalog import cache as catalog_cache
+        await catalog_cache.ensure_fresh()  # each model's own settings, needed by every call
         from api.system import probe_models_on_startup
         await probe_models_on_startup()
     except Exception as e:

@@ -71,6 +71,10 @@ class TestGetPricing:
         _seed("nobody/made-this-up", price_in=1.0, price_out=2.0)
         assert get_pricing("nobody/made-this-up") == {"input": 1.0, "output": 2.0}
 
+    def test_a_price_of_nothing_is_not_a_price(self):
+        _seed("nobody/made-this-up", price_in=0.0, price_out=0.0)
+        assert get_pricing("nobody/made-this-up")["output"] == config.DEFAULT_MODEL_PRICE_OUT
+
 
 def test_no_model_pricing_get_call_sites_outside_pricing_module():
     """grep lock: MODEL_PRICING.get(...) must not appear as real code anywhere

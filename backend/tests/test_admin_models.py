@@ -89,7 +89,7 @@ class TestListCatalog:
         async def _fake_list_rows(db, **kwargs):
             return rows
 
-        async def _fake_get_scan_meta():
+        async def _fake_get_scan_meta(kind="full"):
             return {"ran_at": "2026-09-20T00:00:00+00:00", "scanned": 5}
 
         monkeypatch.setattr(admin_models, "list_rows", _fake_list_rows)
@@ -103,6 +103,31 @@ class TestListCatalog:
         assert body["models"][0]["id"] == "z-ai/glm-5.3-flash"
         assert body["models"][0]["is_role_model"] is False
         assert body["scan_meta"]["scanned"] == 5
+
+    def test_verify_fields_are_surfaced_not_db_only(self, monkeypatch):
+        """The panel shows why a model can't be promoted, without a database query."""
+        now = datetime.now(timezone.utc)
+        rows = [_row(ttfb_ms=None, tool_ok=True, reasoning_leak=False,
+                      ttfb_fail_reason="reasoning_only", verified_at=now)]
+
+        async def _fake_list_rows(db, **kwargs):
+            return rows
+
+        async def _fake_get_scan_meta(kind="full"):
+            return None
+
+        monkeypatch.setattr(admin_models, "list_rows", _fake_list_rows)
+        monkeypatch.setattr(admin_models, "get_scan_meta", _fake_get_scan_meta)
+
+        mock_db = _mock_db()
+        client = _make_client(mock_db)
+        resp = client.get("/admin/models", headers={"Authorization": "Bearer x"})
+        row = resp.json()["models"][0]
+        assert row["ttfb_ms"] is None
+        assert row["tool_ok"] is True
+        assert row["reasoning_leak"] is False
+        assert row["ttfb_fail_reason"] == "reasoning_only"
+        assert row["verified_at"] is not None
 
 
 class TestPatchCatalogModel:
@@ -202,58 +227,21 @@ class TestPatchCatalogModel:
         assert resp.status_code == 200
         assert row.request_extras == {"reasoning_effort": "low"}
 
-    def test_enabling_a_never_live_model_is_409(self, monkeypatch):
-        """Repro: status=timeout, fail_count=1, never live."""
-        row = _row(status="timeout", fail_count=1, enabled=False, last_live_at=None)
+    @pytest.mark.parametrize("shown", [True, False])
+    def test_a_model_that_never_answered_can_be_hidden_and_shown_again(self, monkeypatch, shown):
+        """Being shown never makes a model that does not answer available, so undoing a hide is safe."""
+        row = _row(status="timeout", fail_count=1, enabled=not shown, last_live_at=None)
 
         async def _fake_get_row(db, model_id):
             return row
 
         monkeypatch.setattr(admin_models, "get_row", _fake_get_row)
-        mock_db = _mock_db()
-        client = _make_client(mock_db)
+        client = _make_client(_mock_db())
 
-        resp = client.patch("/admin/models/z-ai/glm-5.3-flash", json={"enabled": True},
-                             headers={"Authorization": "Bearer x"})
-        assert resp.status_code == 409
-        assert resp.json()["detail"] == "never_live"  # bare string — frontend does an exact match
-        assert row.enabled is False  # never mutated
-
-    def test_enabling_a_previously_live_model_succeeds(self, monkeypatch):
-        """Same transient status/fail_count as the repro, but this model HAS
-        answered live before (last_live_at set) — the normal "tolerate one
-        blip" rule still applies, enabling must succeed."""
-        row = _row(status="timeout", fail_count=1, enabled=False,
-                    last_live_at=datetime.now(timezone.utc))
-
-        async def _fake_get_row(db, model_id):
-            return row
-
-        monkeypatch.setattr(admin_models, "get_row", _fake_get_row)
-        mock_db = _mock_db()
-        client = _make_client(mock_db)
-
-        resp = client.patch("/admin/models/z-ai/glm-5.3-flash", json={"enabled": True},
+        resp = client.patch("/admin/models/z-ai/glm-5.3-flash", json={"enabled": shown},
                              headers={"Authorization": "Bearer x"})
         assert resp.status_code == 200
-        assert row.enabled is True
-
-    def test_disabling_a_never_live_model_is_allowed(self, monkeypatch):
-        """The never_live guard only blocks enabling — disabling (turning a
-        mistakenly-enabled never-live row back off) must never be blocked."""
-        row = _row(status="timeout", fail_count=1, enabled=True, last_live_at=None)
-
-        async def _fake_get_row(db, model_id):
-            return row
-
-        monkeypatch.setattr(admin_models, "get_row", _fake_get_row)
-        mock_db = _mock_db()
-        client = _make_client(mock_db)
-
-        resp = client.patch("/admin/models/z-ai/glm-5.3-flash", json={"enabled": False},
-                             headers={"Authorization": "Bearer x"})
-        assert resp.status_code == 200
-        assert row.enabled is False
+        assert row.enabled is shown
 
     def test_min_max_tokens_bounds_enforced_by_schema(self, monkeypatch):
         row = _row()
@@ -321,3 +309,139 @@ class TestRescan:
         resp = client.post("/admin/models/rescan", headers={"Authorization": "Bearer x"})
         assert resp.status_code == 202
         assert resp.json() == {"queued": True}
+
+
+class TestVerifyCatalogModel:
+    """POST /admin/models/{id:path}/verify runs verify_model and probe_ttfb and
+    saves both: without ttfb_ms a model can't be promoted."""
+
+    def _fake_verify_model(self, result):
+        async def _f(model_id):
+            return result
+        return _f
+
+    def _fake_probe_ttfb(self, result):
+        async def _f(model_id, sem):
+            return result
+        return _f
+
+    def test_requires_admin(self):
+        mock_db = _mock_db()
+        client = _make_client(mock_db, user=PLAIN)
+        resp = client.post("/admin/models/z-ai/glm-5.3-flash/verify", headers={"Authorization": "Bearer x"})
+        assert resp.status_code == 403
+
+    def test_404_for_unknown_model(self, monkeypatch):
+        async def _fake_get_row(db, model_id):
+            return None
+
+        monkeypatch.setattr(admin_models, "get_row", _fake_get_row)
+        mock_db = _mock_db()
+        client = _make_client(mock_db)
+        resp = client.post("/admin/models/nope/nothing/verify", headers={"Authorization": "Bearer x"})
+        assert resp.status_code == 404
+
+    def test_persists_both_ttfb_and_tool_ok_results_and_publishes(self, monkeypatch):
+        row = _row(ttfb_ms=None, tool_ok=None, reasoning_leak=None, ttfb_fail_reason=None, verified_at=None)
+
+        async def _fake_get_row(db, model_id):
+            assert model_id == "z-ai/glm-5.3-flash"
+            return row
+
+        monkeypatch.setattr(admin_models, "get_row", _fake_get_row)
+        monkeypatch.setattr(admin_models, "verify_model", self._fake_verify_model(
+            {"tool_ok": True, "reasoning_leak": False, "error": None, "latency_ms": 120}))
+        monkeypatch.setattr(admin_models, "probe_ttfb", self._fake_probe_ttfb(
+            {"ttfb_ms": 1354, "fail_reason": None}))
+        mock_db = _mock_db()
+        client = _make_client(mock_db)
+
+        resp = client.post("/admin/models/z-ai/glm-5.3-flash/verify", headers={"Authorization": "Bearer x"})
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "model_id": "z-ai/glm-5.3-flash", "ttfb_ms": 1354, "ttfb_fail_reason": None,
+            "tool_ok": True, "reasoning_leak": False, "error": None, "latency_ms": 120,
+        }
+        assert row.ttfb_ms == 1354
+        assert row.ttfb_fail_reason is None
+        assert row.tool_ok is True
+        assert row.reasoning_leak is False
+        assert row.verified_at is not None
+        admin_models.catalog_cache.publish.assert_awaited_once()
+
+    def test_rejects_a_fabricated_argument_result(self, monkeypatch):
+        """A suspect model re-checked from the panel gets tool_ok=False saved."""
+        row = _row()
+
+        async def _fake_get_row(db, model_id):
+            return row
+
+        monkeypatch.setattr(admin_models, "get_row", _fake_get_row)
+        monkeypatch.setattr(admin_models, "verify_model", self._fake_verify_model(
+            {"tool_ok": False, "reasoning_leak": False, "error": None, "latency_ms": 90}))
+        monkeypatch.setattr(admin_models, "probe_ttfb", self._fake_probe_ttfb(
+            {"ttfb_ms": 800, "fail_reason": None}))
+        mock_db = _mock_db()
+        client = _make_client(mock_db)
+
+        resp = client.post("/admin/models/z-ai/glm-5.3-flash/verify", headers={"Authorization": "Bearer x"})
+        assert resp.status_code == 200
+        assert row.tool_ok is False
+
+    def test_ttfb_failure_reason_persisted_when_the_probe_fails_structurally(self, monkeypatch):
+        """A re-check shows why a model can't be promoted (e.g. reasoning_only)."""
+        row = _row()
+
+        async def _fake_get_row(db, model_id):
+            return row
+
+        monkeypatch.setattr(admin_models, "get_row", _fake_get_row)
+        monkeypatch.setattr(admin_models, "verify_model", self._fake_verify_model(
+            {"tool_ok": True, "reasoning_leak": False, "error": None, "latency_ms": 90}))
+        monkeypatch.setattr(admin_models, "probe_ttfb", self._fake_probe_ttfb(
+            {"ttfb_ms": None, "fail_reason": "reasoning_only"}))
+        mock_db = _mock_db()
+        client = _make_client(mock_db)
+
+        resp = client.post("/admin/models/meta/muse-glimmer-30b/verify", headers={"Authorization": "Bearer x"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ttfb_ms"] is None
+        assert body["ttfb_fail_reason"] == "reasoning_only"
+        assert row.ttfb_ms is None
+        assert row.ttfb_fail_reason == "reasoning_only"
+
+    def test_a_verify_model_failure_does_not_stop_ttfb_from_being_recorded(self, monkeypatch):
+        """The two probes are independent: an error in one keeps the other's result."""
+        row = _row()
+
+        async def _fake_get_row(db, model_id):
+            return row
+
+        monkeypatch.setattr(admin_models, "get_row", _fake_get_row)
+        monkeypatch.setattr(admin_models, "verify_model", self._fake_verify_model(
+            {"tool_ok": False, "reasoning_leak": None, "error": "timeout", "latency_ms": None}))
+        monkeypatch.setattr(admin_models, "probe_ttfb", self._fake_probe_ttfb(
+            {"ttfb_ms": 950, "fail_reason": None}))
+        mock_db = _mock_db()
+        client = _make_client(mock_db)
+
+        resp = client.post("/admin/models/z-ai/glm-5.3-flash/verify", headers={"Authorization": "Bearer x"})
+        assert resp.status_code == 200
+        assert row.ttfb_ms == 950  # recorded despite verify_model's own error
+        assert row.tool_ok is False
+
+    @pytest.mark.parametrize("ttfb, reason, code, status", [
+        (700, None, 200, "live"),               # it answered: online again
+        (None, "reasoning_only", 200, "timeout"),
+        (None, "rate_limited", 429, "timeout"),  # NVIDIA was busy: nothing is written
+    ])
+    def test_an_answer_puts_the_model_back_online(self, monkeypatch, ttfb, reason, code, status):
+        old = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        row = _row(status="timeout", http_status=None, fail_count=3, last_live_at=old, verified_at=None)
+        monkeypatch.setattr(admin_models, "get_row", AsyncMock(return_value=row))
+        monkeypatch.setattr(admin_models, "verify_model", self._fake_verify_model({"tool_ok": True, "reasoning_leak": False, "latency_ms": 9, "error": None}))
+        monkeypatch.setattr(admin_models, "probe_ttfb", self._fake_probe_ttfb({"ttfb_ms": ttfb, "fail_reason": reason}))
+        resp = _make_client(_mock_db()).post("/admin/models/z-ai/glm-5.3-flash/verify", headers={"Authorization": "Bearer x"})
+        assert (resp.status_code, row.status) == (code, status)
+        assert (row.last_live_at > old) == (status == "live") and (row.verified_at is None) == (code == 429)

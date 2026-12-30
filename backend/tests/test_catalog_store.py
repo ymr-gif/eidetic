@@ -52,7 +52,7 @@ class TestUpsertScanResultLastLiveAt:
         db = _FakeSession(existing=None)
         row = await store.upsert_scan_result(
             db, "vendor/model", status="live", http_status=200, latency_ms=100,
-            label="Model", seed_enabled=False,
+            label="Model",
         )
         assert row.last_live_at is not None
         assert db.added == [row]
@@ -62,7 +62,7 @@ class TestUpsertScanResultLastLiveAt:
         db = _FakeSession(existing=None)
         row = await store.upsert_scan_result(
             db, "vendor/model", status="timeout", http_status=None, latency_ms=None,
-            label="Model", seed_enabled=False,
+            label="Model",
         )
         assert row.last_live_at is None
 
@@ -71,7 +71,7 @@ class TestUpsertScanResultLastLiveAt:
         db = _FakeSession(existing=None)
         row = await store.upsert_scan_result(
             db, "vendor/model", status="error", http_status=500, latency_ms=10,
-            label="Model", seed_enabled=False,
+            label="Model",
         )
         assert row.last_live_at is None
 
@@ -81,7 +81,7 @@ class TestUpsertScanResultLastLiveAt:
         db = _FakeSession(existing=existing)
         row = await store.upsert_scan_result(
             db, "vendor/model", status="live", http_status=200, latency_ms=90,
-            label=None, seed_enabled=False,
+            label=None,
         )
         assert row is existing
         assert row.last_live_at is not None
@@ -94,7 +94,7 @@ class TestUpsertScanResultLastLiveAt:
         db = _FakeSession(existing=existing)
         row = await store.upsert_scan_result(
             db, "vendor/model", status="live", http_status=200, latency_ms=90,
-            label=None, seed_enabled=False,
+            label=None,
         )
         assert row.last_live_at is not None
         assert row.last_live_at > old
@@ -108,7 +108,7 @@ class TestUpsertScanResultLastLiveAt:
         db = _FakeSession(existing=existing)
         row = await store.upsert_scan_result(
             db, "vendor/model", status="timeout", http_status=None, latency_ms=None,
-            label=None, seed_enabled=False,
+            label=None,
         )
         assert row.last_live_at == old
         assert row.fail_count == 1
@@ -119,7 +119,139 @@ class TestUpsertScanResultLastLiveAt:
         db = _FakeSession(existing=existing)
         row = await store.upsert_scan_result(
             db, "vendor/model", status="error", http_status=502, latency_ms=None,
-            label=None, seed_enabled=False,
+            label=None,
         )
         assert row.last_live_at is None
         assert row.fail_count == 2
+
+
+class TestShownToPeople:
+    @pytest.mark.asyncio
+    async def test_a_new_model_starts_as_shown(self):
+        row = await store.upsert_scan_result(
+            _FakeSession(existing=None), "vendor/model", status="live", http_status=200, latency_ms=100, label="Model")
+        assert row.enabled is True
+
+    @pytest.mark.asyncio
+    async def test_a_hidden_model_stays_hidden_after_a_check_it_answers(self):
+        existing = ModelCatalog(id="vendor/model", status="live", fail_count=0, enabled=False)
+        row = await store.upsert_scan_result(
+            _FakeSession(existing=existing), "vendor/model", status="live", http_status=200, latency_ms=100, label=None)
+        assert row.enabled is False
+
+
+class TestUpsertScanResultVerifyFields:
+    """ttfb_ms, tool_ok, reasoning_leak and verified_at are only written when
+    verified=True (a live result that had the second probe pass)."""
+
+    @pytest.mark.asyncio
+    async def test_new_row_verified_records_all_four_fields(self):
+        db = _FakeSession(existing=None)
+        row = await store.upsert_scan_result(
+            db, "vendor/model", status="live", http_status=200, latency_ms=100,
+            label="Model",
+            ttfb_ms=250, tool_ok=True, reasoning_leak=False, verified=True,
+        )
+        assert row.ttfb_ms == 250
+        assert row.tool_ok is True
+        assert row.reasoning_leak is False
+        assert row.verified_at is not None
+
+    @pytest.mark.asyncio
+    async def test_new_row_not_verified_leaves_all_four_fields_none(self):
+        db = _FakeSession(existing=None)
+        row = await store.upsert_scan_result(
+            db, "vendor/model", status="not_found", http_status=404, latency_ms=50,
+            label="Model",
+        )
+        assert row.ttfb_ms is None
+        assert row.tool_ok is None
+        assert row.reasoning_leak is None
+        assert row.verified_at is None
+
+    @pytest.mark.asyncio
+    async def test_existing_row_verified_overwrites_prior_verify_fields(self):
+        old = datetime(2026, 9, 1, tzinfo=timezone.utc)
+        existing = _existing_row(status="live", fail_count=0, last_live_at=old,
+                                  ttfb_ms=9000, tool_ok=False, reasoning_leak=True, verified_at=old)
+        db = _FakeSession(existing=existing)
+        row = await store.upsert_scan_result(
+            db, "vendor/model", status="live", http_status=200, latency_ms=90,
+            label=None,
+            ttfb_ms=300, tool_ok=True, reasoning_leak=False, verified=True,
+        )
+        assert row.ttfb_ms == 300
+        assert row.tool_ok is True
+        assert row.reasoning_leak is False
+        assert row.verified_at > old
+
+    @pytest.mark.asyncio
+    async def test_existing_row_scan_without_verify_leaves_prior_verify_fields_untouched(self):
+        """A timeout gets no second probe pass, so the last verify result stays."""
+        old = datetime(2026, 9, 1, tzinfo=timezone.utc)
+        existing = _existing_row(status="live", fail_count=0, last_live_at=old,
+                                  ttfb_ms=300, tool_ok=True, reasoning_leak=False, verified_at=old)
+        db = _FakeSession(existing=existing)
+        row = await store.upsert_scan_result(
+            db, "vendor/model", status="timeout", http_status=None, latency_ms=None,
+            label=None,
+        )
+        assert row.ttfb_ms == 300
+        assert row.tool_ok is True
+        assert row.reasoning_leak is False
+        assert row.verified_at == old
+
+
+class TestUpsertScanResultTtfbFailReason:
+    """ttfb_fail_reason is saved with ttfb_ms under `verified`, so a failed probe
+    differs from "never probed"."""
+
+    @pytest.mark.asyncio
+    async def test_new_row_verified_records_the_fail_reason(self):
+        db = _FakeSession(existing=None)
+        row = await store.upsert_scan_result(
+            db, "meta/muse-glimmer-30b", status="live", http_status=200, latency_ms=100,
+            label="Muse Glimmer",
+            ttfb_ms=None, tool_ok=True, reasoning_leak=False,
+            ttfb_fail_reason="reasoning_only", verified=True,
+        )
+        assert row.ttfb_ms is None
+        assert row.ttfb_fail_reason == "reasoning_only"
+        assert row.tool_ok is True  # saved even though the TTFB probe failed
+
+    @pytest.mark.asyncio
+    async def test_not_verified_leaves_fail_reason_none(self):
+        db = _FakeSession(existing=None)
+        row = await store.upsert_scan_result(
+            db, "vendor/model", status="not_found", http_status=404, latency_ms=50,
+            label="Model",
+        )
+        assert row.ttfb_fail_reason is None
+
+    @pytest.mark.asyncio
+    async def test_a_subsequent_successful_probe_clears_the_prior_fail_reason(self):
+        existing = _existing_row(status="live", fail_count=0, last_live_at=datetime.now(timezone.utc),
+                                  ttfb_ms=None, tool_ok=True, reasoning_leak=False,
+                                  ttfb_fail_reason="reasoning_only")
+        db = _FakeSession(existing=existing)
+        row = await store.upsert_scan_result(
+            db, "vendor/model", status="live", http_status=200, latency_ms=90,
+            label=None,
+            ttfb_ms=250, tool_ok=True, reasoning_leak=False,
+            ttfb_fail_reason=None, verified=True,
+        )
+        assert row.ttfb_ms == 250
+        assert row.ttfb_fail_reason is None
+
+    @pytest.mark.asyncio
+    async def test_existing_row_scan_without_verify_leaves_fail_reason_untouched(self):
+        old = datetime(2026, 9, 1, tzinfo=timezone.utc)
+        existing = _existing_row(status="live", fail_count=0, last_live_at=old,
+                                  ttfb_ms=None, tool_ok=True, reasoning_leak=False,
+                                  ttfb_fail_reason="reasoning_only")
+        db = _FakeSession(existing=existing)
+        row = await store.upsert_scan_result(
+            db, "vendor/model", status="timeout", http_status=None, latency_ms=None,
+            label=None,
+        )
+        assert row.ttfb_fail_reason == "reasoning_only"

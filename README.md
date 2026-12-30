@@ -36,7 +36,8 @@ status page telling you when it was last seen, rather than a dead link.
 
 - **Routing.** A keyword classifier picks a model role per message (general, coder or
   reasoning), with a fallback chain, circuit breaker, retry with jitter, and per-user and
-  per-model rate limits. An admin-curated live catalog tracks which NIM models actually respond.
+  per-model rate limits. NIM chat models are checked every week, and users can pick any that
+  answered and that an admin has not hidden.
 - **Retrieval.** Hybrid search over uploaded files: pgvector cosine similarity plus Postgres
   full-text, fused, with a per-query policy (factual, relational, temporal, broad).
 - **Memory.** Compressed conversation history, salience-scored facts with time decay, conflict

@@ -12,6 +12,7 @@ import httpx
 import llm.client as llm_client
 from config import REDIS_URL, REQUEST_TIMEOUT
 from core.db import AsyncSessionLocal
+from llm.catalog import cache as catalog_cache
 from models import Conversation, ExternalSource, File, FileChunk, Message, MessageEmbedding, UserInsight, UserMemory, WebhookEvent
 from observability.prom_metrics import ARQ_JOB_FAILED
 from services.processor import _process
@@ -340,15 +341,12 @@ async def sync_external_source_job(ctx, *, source_id: str) -> None:
                 await db.commit()
 
 
-async def scan_model_catalog_job(ctx, *, trigger: str = "cron") -> None:
-    """ARQ wrapper around llm.catalog.scanner.run_scan — see
-    services/scheduler_worker.py:run_catalog_scan (cron `30 */6 * * *`, id
-    `__catalog_scan__`) and api/admin/models.py POST /admin/models/rescan
-    (trigger='manual') for the two callers."""
+async def scan_model_catalog_job(ctx, *, trigger: str = "cron", kind: str = "full") -> None:
+    """Model check, queued by the scheduler and by POST /admin/models/rescan (trigger='manual')."""
     from llm.catalog.scanner import run_scan
 
     try:
-        result = await run_scan(trigger=trigger)
+        result = await run_scan(trigger=trigger, kind=kind)
         logger.info("[arq] catalog_scan done trigger=%s result=%s", trigger, result)
     except Exception:
         logger.exception("[arq] catalog_scan failed trigger=%s", trigger)
@@ -357,6 +355,12 @@ async def scan_model_catalog_job(ctx, *, trigger: str = "cron") -> None:
 
 async def startup(ctx):
     llm_client.client = httpx.AsyncClient(timeout=REQUEST_TIMEOUT)
+    await catalog_cache.ensure_fresh()
+
+
+async def before_job(ctx):
+    # Loads per-model settings; without them hidden thinking can use up a short answer.
+    await catalog_cache.ensure_fresh()
 
 
 async def shutdown(ctx):
@@ -368,6 +372,7 @@ async def shutdown(ctx):
 class WorkerSettings:
     functions = [process_file_job, generate_insight_job, re_embed_batch_job, compact_memory_job, extract_preferences_job, update_behavior_profile_job, process_webhook_job, sync_external_source_job, send_insight_notification_job, send_scheduled_completion_job, scan_model_catalog_job]
     on_startup = startup
+    on_job_start = before_job
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(REDIS_URL)
     max_jobs = 10

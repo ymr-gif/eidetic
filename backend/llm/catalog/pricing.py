@@ -16,7 +16,9 @@ from llm.catalog import cache as catalog_cache
 
 def get_pricing(model_id: str) -> dict:
     entry = catalog_cache.get_entry(model_id)
-    if entry and entry.get("price_in") is not None and entry.get("price_out") is not None:
+    # Both at 0 counts as not set: nothing may be free, or the spending limits stop counting.
+    if entry and entry.get("price_in") is not None and entry.get("price_out") is not None \
+            and (entry["price_in"] or entry["price_out"]):
         return {"input": entry["price_in"], "output": entry["price_out"]}
 
     if model_id in config.MODEL_PRICING:

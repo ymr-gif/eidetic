@@ -9,10 +9,15 @@ import httpx
 import config
 from config import MAX_RETRIES
 import llm.client as llm_client
+from llm.catalog.gone import note_answer
 from llm.circuit_breaker import is_open, record_failure, record_success
 from llm.endpoint import pick_chat_url, mark_primary_unhealthy, is_primary
 
 logger = logging.getLogger("nim")
+
+_BUSY        = (429, 503)            # wait a moment and ask again
+_QUICK_S     = 5
+_BAD_REQUEST = (400, 413, 415, 422)  # this request was refused; the model itself is fine
 
 
 def _auth_headers(base_url: str | None = None) -> dict:
@@ -32,6 +37,14 @@ def _auth_headers(base_url: str | None = None) -> dict:
     return headers
 
 
+def _counted_as(model: str, messages: list[dict]) -> str:
+    """Key that failures count under: pictures get their own, so refused pictures don't close a
+    model for text chats."""
+    pictures = any(isinstance(m.get("content"), list) and any(p.get("type") == "image_url" for p in m["content"])
+                   for m in messages)
+    return f"{model} (pictures)" if pictures else model
+
+
 async def call(
     model:        str,
     messages:     list[dict],
@@ -44,11 +57,13 @@ async def call(
     if not config.NVIDIA_API_KEY and config.LLM_BACKEND != "homeserver":
         raise RuntimeError("Missing NVIDIA_API_KEY")
 
-    if is_open(model):
+    counted_as = _counted_as(model, messages)
+    if is_open(counted_as):
         return {"ok": False, "error": "circuit_open", "content": None, "tool_calls": None, "latency_ms": 0, "model": model}
 
-    start = time.monotonic()
-    body  = {"model": model, "messages": messages, **(model_params or {})}
+    start  = time.monotonic()
+    failed = False
+    body   = {"model": model, "messages": messages, **(model_params or {})}
     if tools:
         body["tools"]       = tools
         body["tool_choice"] = "auto"
@@ -83,9 +98,13 @@ async def call(
                     if is_primary(base_url):
                         await mark_primary_unhealthy()
                         continue  # no backoff for a demoted endpoint — next attempt is NIM
-                    if response.status_code >= 500:
-                        await record_failure(model)
+                    if response.status_code in _BUSY and attempt < MAX_RETRIES:
+                        await _back_off(attempt)
                         continue
+                    if response.status_code >= 500:
+                        failed = True
+                        continue
+                    note_answer(model, response.status_code)
                     return {
                         "ok":         False,
                         "error":      f"http_{response.status_code}",
@@ -101,7 +120,7 @@ async def call(
                 logger.info({"event": "nim_raw_response", "request_id": request_id, "model": model})
 
                 if tool_calls:
-                    record_success(model)
+                    record_success(counted_as)
                     return {
                         "ok":         True,
                         "error":      None,
@@ -119,7 +138,7 @@ async def call(
                         "model":             model,
                         "extracted_content": content,
                     })
-                    await record_failure(model)
+                    # An answer means it is up: thinking can use a small limit before the first word.
                     return {
                         "ok":         False,
                         "error":      "bad_format",
@@ -130,7 +149,7 @@ async def call(
                         "model":      model,
                     }
 
-                record_success(model)
+                record_success(counted_as)
                 return {
                     "ok":         True,
                     "error":      None,
@@ -154,16 +173,24 @@ async def call(
                 if is_primary(base_url):
                     await mark_primary_unhealthy()
                 else:
-                    await record_failure(model)
+                    failed = True
 
             except Exception as e:
                 logger.exception("[nim] unexpected request_id=%s model=%s err=%s", request_id, model, e)
-                await record_failure(model)
+                failed = True
 
-            await asyncio.sleep(min(30, 2 ** attempt) * (0.75 + 0.5 * random.random()))
+            if attempt < MAX_RETRIES:
+                await _back_off(attempt)
 
+    # Once per call, not per try, or one slow background job could close a model for everyone.
+    if failed:
+        await record_failure(counted_as)
     return {"ok": False, "error": "failed", "content": None, "tool_calls": None,
             "latency_ms": (time.monotonic() - start) * 1000, "model": model}
+
+
+async def _back_off(attempt: int) -> None:
+    await asyncio.sleep(min(30, 2 ** attempt) * (0.75 + 0.5 * random.random()))
 
 
 async def call_stream(
@@ -172,12 +199,17 @@ async def call_stream(
     request_id:   str,
     model_params: dict | None = None,
     tools:        list | None = None,
+    quick:        bool        = False,
+    refused:      list | None = None,
 ):
+    """`quick`: one try and a short wait, as the picture can be read locally instead.
+    `refused` collects the statuses of the answers that said no."""
     if llm_client.client is None:
         raise RuntimeError("HTTP client not initialized")
     if not config.NVIDIA_API_KEY and config.LLM_BACKEND != "homeserver":
         raise RuntimeError("Missing NVIDIA_API_KEY")
-    if is_open(model):
+    counted_as = _counted_as(model, messages)
+    if is_open(counted_as):
         raise RuntimeError("circuit_open")
 
     body = {"model": model, "messages": messages, "stream": True,
@@ -186,8 +218,11 @@ async def call_stream(
         body["tools"]       = tools
         body["tool_choice"] = "auto"
 
+    answered = False
+    retries = 0 if quick else MAX_RETRIES
+    wait = config.PICTURE_NIM_TIMEOUT if quick else config.STREAM_READ_TIMEOUT
     async with llm_client.semaphore:
-        for attempt in range(MAX_RETRIES + 1):
+        for attempt in range(retries + 1):
             # Health-gated per attempt (primary when up, else NIM) — see call().
             base_url = await pick_chat_url()
             try:
@@ -200,9 +235,11 @@ async def call_stream(
                     # Read = time-to-first-token / inter-token gap. Slow 70B first
                     # token must not ReadTimeout and drop us to a faster fallback.
                     # connect/write/pool stay at the client's REQUEST_TIMEOUT default.
-                    timeout=httpx.Timeout(config.REQUEST_TIMEOUT, read=config.STREAM_READ_TIMEOUT),
+                    timeout=httpx.Timeout(config.REQUEST_TIMEOUT, read=wait),
                 ) as response:
                     if response.status_code != 200:
+                        if refused is not None:
+                            refused.append(response.status_code)
                         logger.warning("[nim] stream_error model=%s status=%s attempt=%d",
                                        model, response.status_code, attempt)
                         # ANY non-200 from the primary is an ENDPOINT fault — a 404 from a
@@ -215,15 +252,18 @@ async def call_stream(
                         primary_failed = is_primary(base_url)
                         if primary_failed:
                             await mark_primary_unhealthy()
-                            if attempt < MAX_RETRIES:
+                            if attempt < retries:
                                 continue  # next attempt selects NIM; no backoff for a demoted endpoint
                         # transient throttle / unavailable → backoff + retry before giving up
-                        if response.status_code in (429, 503) and attempt < MAX_RETRIES:
-                            delay = min(30, 2 ** attempt) * (0.75 + 0.5 * random.random())
-                            await asyncio.sleep(delay)
+                        # (one that took long to say "busy" would only keep the person waiting again)
+                        soon = time.monotonic() - t0 < _QUICK_S
+                        if response.status_code in _BUSY and soon and attempt < retries:
+                            await _back_off(attempt)
                             continue
-                        if not primary_failed:
-                            await record_failure(model)
+                        # A refused request says something about the request, not the model.
+                        if not primary_failed and response.status_code not in _BAD_REQUEST:
+                            await record_failure(counted_as)
+                            note_answer(model, response.status_code)
                         return
 
                     pending: dict[int, dict] = {}  # index → {id, name, arguments}
@@ -270,6 +310,7 @@ async def call_stream(
 
                             content = delta.get("content") or ""
                             if content:
+                                answered = True
                                 yield content
 
                             # NB: some models emit `"tool_calls": null` in the delta —
@@ -303,7 +344,7 @@ async def call_stream(
                         except (json.JSONDecodeError, KeyError, IndexError, TypeError):
                             continue
 
-                    record_success(model)
+                    record_success(counted_as)
                     return
 
             except (httpx.TimeoutException, httpx.RequestError) as e:
@@ -312,14 +353,16 @@ async def call_stream(
                 primary_failed = is_primary(base_url)
                 if primary_failed:
                     await mark_primary_unhealthy()
-                if attempt < MAX_RETRIES:
-                    delay = min(30, 2 ** attempt) * (0.75 + 0.5 * random.random())
-                    await asyncio.sleep(delay)
+                # No retry once text is on screen (it would print twice) or after a full silent
+                # wait: the caller moves on to the next model.
+                again = not answered and (primary_failed or not isinstance(e, httpx.ReadTimeout))
+                if again and attempt < retries:
+                    await _back_off(attempt)
                     continue
                 # Final attempt failed. Only trip the model breaker if the failing
                 # endpoint was NIM — a dead primary must not mark the model unhealthy.
                 if not primary_failed:
-                    await record_failure(model)
+                    await record_failure(counted_as)
                 raise
 
 

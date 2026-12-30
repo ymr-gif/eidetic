@@ -8,15 +8,20 @@ import uuid
 from sqlalchemy import select
 
 import config
-from config import MODEL_VISION, USE_REDIS, WEB_SEARCH_ENABLED, IMAGE_OCR_ENABLED
+from config import USE_REDIS, WEB_SEARCH_ENABLED, IMAGE_OCR_ENABLED
 from cache import get_cached_response, set_cached_response
 from observability import metrics, observability, events
 from llm.router import route, get_context_limit
 from llm.nim import call, call_stream
 from llm.model_extras import apply_request_extras
+from llm.catalog.promotion import check_promotion_for_failed_model, effective_role_model, promotion_status_events
 from llm.tools import execute_tool, ASK_USER_PREFIX, CONFIRM_WRITE_PREFIX, CONFIRM_CALENDAR_PREFIX, TOOL_REGISTRY, ToolContext, get_tool, select_tool_schemas
 
 from models import ExternalSource
+from .chain import (
+    ALL_FAILED, CUT_OFF, PICTURE_FAILED, auto_chain, can_use_tools, chosen_down_event, fallback_detail,
+    left_out_event, order_for_tools, picture_chain, with_pick,
+)
 from .context import build_context_messages, apply_context_budget, _needs_memory_tool
 
 MAX_TOOL_ITERATIONS = 60
@@ -178,11 +183,8 @@ async def generate_response(message: str, request_id: str, user_id: int, model_o
             "latency_ms":    0,
         }
 
-    if model_override:
-        fallback_chain = [model_override] + [config.MODELS[k] for k in config.FALLBACK_ORDER if config.MODELS[k] != model_override]
-    else:
-        model, _ = await route(message, request_id)
-        fallback_chain = [model] + [config.MODELS[k] for k in config.FALLBACK_ORDER if config.MODELS[k] != model]
+    first, _ = await route(message, request_id)
+    fallback_chain = with_pick(model_override, auto_chain(first))
 
     for idx, current_model in enumerate(fallback_chain):
         fallback_used = idx > 0
@@ -194,6 +196,8 @@ async def generate_response(message: str, request_id: str, user_id: int, model_o
 
         if not isinstance(content, str) or not content.strip():
             logger.warning("[service] empty_content model=%s error=%s", current_model, result.get("error"))
+            # In the background: a promotion decision must not delay the answer.
+            asyncio.create_task(check_promotion_for_failed_model(current_model))
             continue
 
         payload = {
@@ -217,7 +221,7 @@ async def generate_response(message: str, request_id: str, user_id: int, model_o
         return payload
 
     return {
-        "response":      "All models failed. Please try again later.",
+        "response":      ALL_FAILED,
         "model":         "none",
         "cache_hit":     False,
         "fallback_used": True,
@@ -308,34 +312,35 @@ async def generate_stream(
             return
 
     # Model selection priority: image → explicit override → file tools → memory write → router
+    left_out = None
     if image_b64 and not IMAGE_OCR_ENABLED:
-        fallback_chain = [MODEL_VISION]
-        route_reason = "vision"
-    elif model_override:
-        fallback_chain = [model_override] + [config.MODELS[k] for k in config.FALLBACK_ORDER if config.MODELS[k] != model_override]
-        route_reason = "override"
-    elif file_ids:
-        # Always use reasoning model when files attached — 8B cannot reliably use tool results
-        fallback_chain = [config.MODELS["reasoning"]]
-        route_reason = "files"
-    elif _needs_memory_tool(message):
-        fallback_chain = [config.MODELS["reasoning"]] + [config.MODELS[k] for k in config.FALLBACK_ORDER if config.MODELS[k] != config.MODELS["reasoning"]]
-        route_reason = "memory"
-    elif intent == "task":
-        # Task intent → tool-eager. Prefer the reasoning model (8B emits tool
-        # calls as plain text); keep the rest of the chain as fallback.
-        fallback_chain = [config.MODELS["reasoning"]] + [config.MODELS[k] for k in config.FALLBACK_ORDER if config.MODELS[k] != config.MODELS["reasoning"]]
-        route_reason = "task-intent"
+        fallback_chain = picture_chain(model_override)
+        wanted, route_reason = fallback_chain[0], "vision"
     else:
-        model, _ = await route(message, request_id)
-        fallback_chain = [model] + [config.MODELS[k] for k in config.FALLBACK_ORDER if config.MODELS[k] != model]
-        route_reason = "router"
+        # The biggest model first for files, "remember this" and tasks: small ones handle tools
+        # badly. They stay behind it as backup.
+        route_reason = "files" if file_ids else "memory" if _needs_memory_tool(message) \
+            else "task-intent" if intent == "task" else "router"
+        needs_tools  = route_reason != "router"
+        first        = effective_role_model("reasoning") if needs_tools else (await route(message, request_id))[0]
+        automatic    = auto_chain(first, needs_tools)
+        fallback_chain, wanted = with_pick(model_override, automatic), model_override or first
+        if model_override:
+            route_reason = "override"
+        else:
+            left_out = left_out_event(first, automatic)
 
     yield {"type": "status", "stage": "route", "detail": f"Routing → {fallback_chain[0]} ({route_reason})", "level": "info"}
+    if left_out:
+        yield {"type": "status", **left_out}
+    # Tell the page when a model in this chain stands in by automatic promotion.
+    for _promo_ev in promotion_status_events(fallback_chain):
+        yield _promo_ev
 
     # Resolve async connector flags ONCE here so each tool's should_inject() stays a
     # pure, synchronous predicate. Then offer whichever registered tools opt in.
-    _is_reasoning = fallback_chain[0] == config.MODELS["reasoning"]
+    # `wanted`, not the first in the chain: a backup for the big model keeps its tools.
+    _is_reasoning = wanted == effective_role_model("reasoning")
     _drive_active = False
     _drive_cache_active = False
     _drive_latched = False
@@ -426,14 +431,11 @@ async def generate_stream(
     if _closing:
         injected_tools = []
         tools = None
-
-    # Tool-required turns (file ops) must not degrade to 8B — it emits tool
-    # calls as plain text instead of using the tool-calling API. Drop llama from the
-    # fallback chain when tools are active, but never leave the chain empty.
-    if tools and config.MODELS["llama"] in fallback_chain:
-        _tool_capable = [m for m in fallback_chain if m != config.MODELS["llama"]]
-        if _tool_capable:
-            fallback_chain = _tool_capable
+    # Tool turns (file ops) should not degrade to 8B — it emits tool calls as plain
+    # text instead of using the tool-calling API. It is the last resort, without tools.
+    _no_tools_model = None
+    if tools:
+        fallback_chain, _no_tools_model = order_for_tools(fallback_chain, picked=model_override)
 
     if image_b64 and image_mime_type:
         if IMAGE_OCR_ENABLED:
@@ -529,8 +531,10 @@ async def generate_stream(
 
     for idx, current_model in enumerate(fallback_chain):
         fallback_used  = idx > 0
-        if fallback_used:
-            yield {"type": "status", "stage": "fallback", "detail": f"Falling back → {current_model}", "level": "error"}
+        if idx == 1 and fallback_chain[0] == model_override:
+            yield {"type": "status", **chosen_down_event(model_override)}
+        elif fallback_used:
+            yield {"type": "status", "stage": "fallback", "detail": fallback_detail(fallback_chain[idx - 1], current_model), "level": "error"}
         tool_messages  = list(base_messages)
         ctx_window = get_context_limit(current_model)
         # Reasoning-toggle extras apply to every model, every call —
@@ -583,7 +587,9 @@ async def generate_stream(
                 model_calls.append(_this_call)
 
             _t_call = time.monotonic()
-            _gen = call_stream(current_model, tool_messages, request_id, _iter_params, None if _force_no_tools else tools)
+            _gen = call_stream(current_model, tool_messages, request_id, _iter_params,
+                               None if _force_no_tools or current_model == _no_tools_model
+                               or not can_use_tools(current_model) else tools)
             try:
                 async for chunk in _gen:
                     _silent = False
@@ -637,6 +643,8 @@ async def generate_stream(
             except Exception as e:
                 _this_call["worked"] = not _silent
                 logger.warning("[service] stream_failed model=%s started=%s err=%s", current_model, started, e)
+                # In the background, so this response is not delayed.
+                asyncio.create_task(check_promotion_for_failed_model(current_model))
                 if started:
                     yield {"type": "error", "message": "Stream interrupted"}
                     return
@@ -747,6 +755,8 @@ async def generate_stream(
 
             if not accumulated:
                 logger.warning("[service] empty_stream model=%s", current_model)
+                # In the background, so this response is not delayed.
+                asyncio.create_task(check_promotion_for_failed_model(current_model))
                 break
 
             full_response = "".join(accumulated)
@@ -787,4 +797,5 @@ async def generate_stream(
         if model_done:
             return
 
-    yield {"type": "error", "message": "All models failed"}
+    yield {"type": "error", "code": "all_models_failed",
+           "message": PICTURE_FAILED if route_reason == "vision" else ALL_FAILED}

@@ -1,4 +1,5 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
+import { apiCall } from '../lib/api.js'
 
 // Admin model catalog — GET/PATCH /api/admin/models, POST /api/admin/models/rescan
 // (admin-only, guarded by require_role("admin") on the backend). Same fetch-on-open
@@ -7,6 +8,8 @@ export default function useAdminModels(token) {
   const [modelsOpen, setModelsOpen] = useState(false)
   const [rows, setRows] = useState([])
   const [scanMeta, setScanMeta] = useState(null)
+  const [nextCheckAt, setNextCheckAt] = useState(null)
+  const [smallCheck, setSmallCheck] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
@@ -28,6 +31,8 @@ export default function useAdminModels(token) {
         const data = await r.json()
         setRows(data.models || [])
         setScanMeta(data.scan_meta || null)
+        setNextCheckAt(data.next_check_at || null)
+        setSmallCheck(data.small_check || null)
         setError('')
       } else {
         setError(`Failed to load models (${r.status})`)
@@ -38,6 +43,10 @@ export default function useAdminModels(token) {
       setLoading(false)
     }
   }, [token, query, statusFilter])
+
+  // The reload after a rescan comes 4 seconds later: it must use the search text of that moment.
+  const loadRef = useRef(load)
+  loadRef.current = load
 
   useEffect(() => { if (modelsOpen) load() }, [modelsOpen])
   // debounce search/filter while the pane stays open
@@ -62,9 +71,9 @@ export default function useAdminModels(token) {
       const data = await r.json().catch(() => ({}))
       let msg
       if (r.status === 409 && data.detail === 'never_live') {
-        msg = 'Cannot enable — this model has never been live'
+        msg = 'Cannot show it: this model has never answered'
       } else if (r.status === 409) {
-        msg = 'Cannot disable a role model — swap it in .env first'
+        msg = 'Cannot hide it: Auto uses this model'
       } else {
         msg = data.detail || `Update failed (${r.status})`
       }
@@ -76,12 +85,21 @@ export default function useAdminModels(token) {
     }
   }
 
+  // Asks the model for a tool call and times its first word, then reloads the row.
+  async function verifyModel(id) {
+    setSavingId(id)
+    const res = await apiCall(token, 'POST', `/api/admin/models/${encodeURIComponent(id)}/verify`)
+    setSavingId(null)
+    if (res.ok) loadRef.current()
+    return res
+  }
+
   async function rescan() {
     setRescanning(true)
     setRescanMsg('')
     try {
       const r = await fetch('/api/admin/models/rescan', { method: 'POST', headers: authHeaders })
-      if (r.status === 202) { setRescanMsg('Scan queued…'); setTimeout(load, 4000) }
+      if (r.status === 202) { setRescanMsg('Scan queued…'); setTimeout(() => loadRef.current(), 4000) }
       else if (r.status === 409) setRescanMsg('Scan already running')
       else if (r.status === 400) setRescanMsg('Rescan unavailable — home-server mode')
       else setRescanMsg(`Rescan failed (${r.status})`)
@@ -94,10 +112,10 @@ export default function useAdminModels(token) {
 
   return {
     modelsOpen, setModelsOpen,
-    rows, scanMeta, loading, error,
+    rows, scanMeta, nextCheckAt, smallCheck, loading, error,
     query, setQuery, statusFilter, setStatusFilter,
     rescanning, rescanMsg, rescan,
-    patchModel, savingId,
+    patchModel, verifyModel, savingId,
     reload: load,
   }
 }

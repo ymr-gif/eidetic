@@ -3,7 +3,7 @@ self.addEventListener('push', e => {
   self.registration.showNotification(data.title || 'Eidetic', {
     body: data.body || '',
     icon: '/cpu-schematic.svg',
-    data: { url: data.url || '/' }
+    data: { url: data.url || '/demo/' }
   })
 })
 

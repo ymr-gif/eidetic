@@ -12,6 +12,7 @@ const s = {
   btn:   { padding:'0.65rem', background:'rgba(242,163,60,0.12)', color:'#f2a33c', border:'1px solid #f2a33c', borderRadius:'3px', cursor:'pointer', fontWeight:600, fontSize:'11px', fontFamily:"'IBM Plex Mono',ui-monospace,monospace", letterSpacing:'0.12em', textTransform:'uppercase' },
   link:  { background:'none', border:'none', color:'#8ba3bd', cursor:'pointer', fontSize:'13px', padding:0 },
   err:   { color:'#e5534b', fontSize:'13px' },
+  demo:  { margin:'1.2rem 0 0', color:'#8ba3bd', fontSize:'13px', lineHeight:1.5 },
   pwWrap:{ position:'relative', display:'flex', alignItems:'center' },
   eye:   { position:'absolute', right:'0.55rem', background:'none', border:'none', color:'#8ba3bd', cursor:'pointer', padding:'0.2rem', display:'flex', alignItems:'center', lineHeight:0 },
 }
@@ -63,7 +64,7 @@ export default function App() {
   const [mode, setMode] = useState('login') // or 'register'
   const [busy, setBusy] = useState(false)
 
-  if (window.location.pathname !== '/') {
+  if (!['/', '/demo', '/demo/'].includes(window.location.pathname)) {
     return <NotFound />
   }
 
@@ -149,6 +150,7 @@ export default function App() {
               {mode === 'login' ? 'Create account' : 'Back to sign in'}
             </button>
           </form>
+          {mode === 'login' && <p style={s.demo}>To try the demo, sign in with name <b>demo</b> and password <b>eidetic-demo</b>.</p>}
         </div>
       </div>
     )

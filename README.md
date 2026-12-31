@@ -9,12 +9,10 @@ The whole thing runs as one Docker Compose stack.
 Backend: Python, FastAPI. Frontend: React, Vite. Data: PostgreSQL + pgvector, Redis, Neo4j.
 Inference: NVIDIA NIM today, or any OpenAI-compatible endpoint.
 
-![Demo: login, streamed reply, agent tool call with grounding badge](docs/assets/demo.gif)
+![Eidetic chat screen: a question about a sourdough bake, a numbered answer, and the chat list on the left](docs/assets/demo.png)
 
-*A keyword-routed streaming reply (fast role, then reasoning role), then the agent tool loop
-reading an attached file. Each reply shows its model, a token and cost meter, and
-retrieval-grounding badges.
-Recorded on an earlier version of the screen.*
+*A chat on a laptop screen in the light look. The sidebar has New chat, Search, Files and two
+chats; the answer has Copy, Retry and Details buttons. The chat is made-up sample text.*
 
 ## Try it live
 
